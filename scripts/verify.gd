@@ -12,7 +12,7 @@ const SHOTS := [
 	{"name": "06_train", "pos": Vector3(-10.0, 1.65, 12.0), "look": Vector3(4.0, 2.0, 0.0)},
 ]
 
-const WARMUP_FRAMES := 240
+var WARMUP_FRAMES := 240
 const SHOT_FRAMES := 75
 
 var world: Node3D
@@ -23,6 +23,7 @@ var _shot := -1
 var _shot_frame := 0
 var _shots: Array = []
 var _fps_samples: Array[float] = []
+var _walk_frame := -1
 
 func start(w: Node3D) -> void:
 	world = w
@@ -31,6 +32,10 @@ func start(w: Node3D) -> void:
 	else:
 		out_dir = ProjectSettings.globalize_path("res://").path_join("verify")
 	DirAccess.make_dir_recursive_absolute(out_dir)
+	# keep the editor from importing QC screenshots as project assets
+	var gi := FileAccess.open(out_dir.path_join(".gdignore"), FileAccess.WRITE)
+	if gi:
+		gi.close()
 	cam = Camera3D.new()
 	cam.name = "VerifyCamera"
 	cam.fov = 68.0
@@ -43,6 +48,13 @@ func start(w: Node3D) -> void:
 	_shots = SHOTS.duplicate(true)
 	if world.has_method("verify_shot_overrides"):
 		_shots = world.call("verify_shot_overrides", _shots)
+	for a in OS.get_cmdline_args() + OS.get_cmdline_user_args():
+		if a.begins_with("--shots="):
+			var keep := a.substr(8).split(",")
+			_shots = _shots.filter(func(s: Dictionary) -> bool: return str(s["name"]).substr(0, 2) in keep)
+		if a.begins_with("--suffix="):
+			for s: Dictionary in _shots:
+				s["name"] = str(s["name"]) + a.substr(9)
 	print("[Verify] writing to ", out_dir)
 	_place(_shots[0])
 
@@ -57,6 +69,13 @@ func _process(delta: float) -> void:
 		return
 	_frame += 1
 	if _frame < WARMUP_FRAMES:
+		return
+	if _walk_frame >= 0:
+		_walk_frame += 1
+		if _walk_frame == 330:
+			var ok: bool = world.call("verify_walk_test_result")
+			print("[Verify] doorway walk-through test: %s" % ("PASS" if ok else "FAIL"))
+			_finish()
 		return
 	if _shot < 0:
 		_shot = 0
@@ -78,12 +97,20 @@ func _process(delta: float) -> void:
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0])
 		_shot += 1
 		_shot_frame = 0
+		if _shot >= _shots.size() and world.has_method("verify_walk_test_start") and _walk_frame < 0:
+			_walk_frame = 0
+			world.call("verify_walk_test_start")
+			return
 		if _shot >= _shots.size():
-			var avg := 0.0
-			for f in _fps_samples:
-				avg += f
-			avg /= maxf(_fps_samples.size(), 1)
-			print("[Verify] done. average fps during capture: %.1f" % avg)
-			get_tree().quit(0)
+			_finish()
 			return
 		_place(_shots[_shot])
+
+func _finish() -> void:
+	var avg := 0.0
+	for f in _fps_samples:
+		avg += f
+	avg /= maxf(_fps_samples.size(), 1)
+	print("[Verify] done. average fps during capture: %.1f" % avg)
+	set_process(false)
+	get_tree().quit(0)

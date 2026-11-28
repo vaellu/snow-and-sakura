@@ -91,24 +91,26 @@ void fragment() {
 
 	// ---------- Water, slush ----------
 	float edge = smoothstep(road_half - 1.3, road_half - 0.05, ax);
-	float rut = exp(-pow((ax - 1.15) / 0.32, 2.0)) + exp(-pow((ax - 2.85) / 0.32, 2.0));
+	float r1 = (ax - 1.15) / 0.32;
+	float r2 = (ax - 2.85) / 0.32;
+	float rut = exp(-r1 * r1) + exp(-r2 * r2);
 	float pn = texture(detail_tex, xz * 0.085 + vec2(3.1, 1.7)).r;
 	float pn2 = texture(detail_tex, xz * 0.4 + vec2(1.1, 5.7)).r;
-	float puddle_v = pn + edge * 0.28 + rut * 0.07 + (pn2 - 0.5) * 0.15 - deck * 0.25 + (puddle_amount - 0.5) * 0.2;
-	float puddle = smoothstep(0.6, 0.64, puddle_v);
+	float puddle_v = pn * 0.85 + edge * 0.34 + rut * 0.16 + (pn2 - 0.5) * 0.15 - deck * 0.25 + (puddle_amount - 0.5) * 0.2;
+	float puddle = smoothstep(0.66, 0.7, puddle_v);
 	float damp = smoothstep(0.35, 0.7, puddle_v);
 
-	float slush_n = texture(detail_tex, xz * 0.55 + vec2(7.0, 2.0)).r;
+	float slush_n = texture(detail_tex, xz * vec2(1.6, 0.7) + vec2(7.0, 2.0)).r;
 	float slush_edge = smoothstep(0.62, 0.8, edge * 0.85 + slush_n * 0.45);
 	float lane_mid = 1.0 - smoothstep(0.15, 0.6, abs(ax - 2.0));
-	float slush_mid = smoothstep(0.72, 0.85, lane_mid * 0.5 + slush_n * 0.6) * 0.8;
-	float slush_center = smoothstep(0.7, 0.85, (1.0 - smoothstep(0.2, 0.6, ax)) * 0.45 + slush_n * 0.6) * 0.7;
-	float slush = max(max(slush_edge, slush_mid), slush_center) * (1.0 - puddle) * (1.0 - deck * 0.7);
+	float slush_mid = smoothstep(0.78, 0.9, lane_mid * 0.45 + slush_n * 0.6) * 0.7;
+	float slush_center = smoothstep(0.78, 0.9, (1.0 - smoothstep(0.2, 0.6, ax)) * 0.45 + slush_n * 0.6) * 0.6;
+	float slush = max(max(slush_edge, slush_mid * 0.6), slush_center * 0.6) * (1.0 - puddle) * (1.0 - deck * 0.7);
 
 	col *= mix(1.0, 0.55, damp);
 	rough = mix(rough, 0.32, damp);
 
-	vec3 slush_col = vec3(0.5, 0.53, 0.58) * (0.65 + 0.45 * slush_n);
+	vec3 slush_col = vec3(0.36, 0.38, 0.42) * (0.65 + 0.45 * slush_n);
 	slush_col = mix(slush_col, vec3(0.82, 0.85, 0.9), smoothstep(0.85, 1.0, edge * slush_n * 1.6));
 	col = mix(col, slush_col, slush);
 	rough = mix(rough, 0.38, slush);

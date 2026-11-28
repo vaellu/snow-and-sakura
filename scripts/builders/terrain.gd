@@ -47,6 +47,7 @@ static func build(root: Node3D) -> void:
 	_road(terrain)
 	_sidewalks(terrain)
 	_alleys(terrain)
+	_embankments(terrain)
 	_snowbanks(terrain)
 	_bounds(terrain)
 
@@ -221,3 +222,20 @@ static func _bounds(parent: Node3D) -> void:
 		add_box_collider(body, xf, Vector3(1, 10, 2 * e))
 	for xf in [Transform3D(Basis(), Vector3(0, 5, e)), Transform3D(Basis(), Vector3(0, 5, -e))]:
 		add_box_collider(body, xf, Vector3(2 * e, 10, 1))
+
+## Snowy gravel embankment where the raised crossing deck meets the ground.
+static func _embankments(parent: Node3D) -> void:
+	var mb := MB.new()
+	var w := 2.2
+	for side: float in [-1.0, 1.0]:
+		var sg: float = side
+		var fn := func(x: float, z: float) -> float:
+			var t := clampf((x - L.STREET_EDGE) / w, 0.0, 1.0)
+			var top := L.road_surface(L.STREET_EDGE * sg, z) + L.CURB_H * L.curb_factor(L.STREET_EDGE * sg, z)
+			var bump := n2(x * 2.0, z * 2.0) * 0.03
+			return lerpf(top - 0.01, -0.06, smoothstep(0.0, 1.0, t)) + bump * t * (1.0 - t)
+		var xf := Transform3D(Basis.from_scale(Vector3(sg, 1, 1)), Vector3.ZERO)
+		mb.grid(xf, L.STREET_EDGE, -12.5, L.STREET_EDGE + w, 12.5, 6, 60, fn)
+	var mi := mb.to_instance(parent, Mats.surface("ballast", {"snow_patchiness": 0.3, "tex_scale": 0.9}), "CrossingEmbankment")
+	var body := static_body(parent, "EmbankmentBody", "gravel")
+	add_trimesh(body, mi.mesh)

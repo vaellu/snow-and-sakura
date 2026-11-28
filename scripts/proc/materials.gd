@@ -62,7 +62,7 @@ static func cell_normal() -> NoiseTexture2D:
 # Surface presets (surface.gdshader)
 # --------------------------------------------------------------------------
 const PRESETS := {
-	"plaster": {"albedo": Color(0.83, 0.80, 0.73), "albedo_b": Color(0.64, 0.60, 0.53), "roughness": 0.92, "grime": 0.55, "normal_strength": 0.25},
+	"plaster": {"albedo": Color(0.80, 0.77, 0.70), "albedo_b": Color(0.68, 0.64, 0.57), "roughness": 0.92, "grime": 0.45, "normal_strength": 0.12, "detail_contrast": 0.35, "tex_scale": 0.8},
 	"plaster_dark": {"albedo": Color(0.22, 0.22, 0.23), "albedo_b": Color(0.13, 0.13, 0.14), "roughness": 0.85, "grime": 0.3},
 	"wood_dark": {"albedo": Color(0.24, 0.14, 0.08), "albedo_b": Color(0.10, 0.06, 0.035), "roughness": 0.72, "pattern": 1, "pattern_size": 0.21, "grime": 0.25, "normal_strength": 0.35},
 	"wood_bengara": {"albedo": Color(0.36, 0.13, 0.07), "albedo_b": Color(0.17, 0.06, 0.035), "roughness": 0.7, "pattern": 1, "pattern_size": 0.19, "grime": 0.3},
@@ -73,7 +73,7 @@ const PRESETS := {
 	"wood_counter": {"albedo": Color(0.62, 0.44, 0.26), "albedo_b": Color(0.42, 0.27, 0.14), "roughness": 0.28, "pattern": 1, "pattern_size": 0.6, "grime": 0.0, "snow_amount": 0.0, "wetness": 0.0, "normal_strength": 0.05},
 	"roof_kawara": {"albedo": Color(0.30, 0.32, 0.36), "albedo_b": Color(0.11, 0.12, 0.14), "roughness": 0.42, "metallic": 0.25, "pattern": 3, "pattern_size": 0.27, "grime": 0.0, "snow_threshold": 0.45},
 	"roof_metal": {"albedo": Color(0.25, 0.3, 0.34), "albedo_b": Color(0.18, 0.2, 0.22), "roughness": 0.4, "metallic": 0.6, "pattern": 6, "pattern_size": 0.4, "snow_threshold": 0.45},
-	"concrete": {"albedo": Color(0.6, 0.6, 0.58), "albedo_b": Color(0.4, 0.4, 0.39), "roughness": 0.9, "grime": 0.7, "normal_strength": 0.3},
+	"concrete": {"albedo": Color(0.58, 0.58, 0.56), "albedo_b": Color(0.45, 0.45, 0.44), "roughness": 0.9, "grime": 0.6, "normal_strength": 0.15, "detail_contrast": 0.4, "tex_scale": 0.8},
 	"concrete_tile": {"albedo": Color(0.66, 0.64, 0.6), "albedo_b": Color(0.5, 0.48, 0.45), "roughness": 0.85, "pattern": 4, "pattern_size": 0.9, "grime": 0.5},
 	"tile_white": {"albedo": Color(0.8, 0.8, 0.78), "albedo_b": Color(0.7, 0.7, 0.68), "roughness": 0.25, "pattern": 4, "pattern_size": 0.15, "grime": 0.0, "snow_amount": 0.0, "wetness": 0.0, "normal_strength": 0.05},
 	"sidewalk": {"albedo": Color(0.5, 0.5, 0.48), "albedo_b": Color(0.36, 0.36, 0.35), "roughness": 0.8, "pattern": 4, "pattern_size": 0.4, "snow_patchiness": 0.55, "wetness": 0.75},

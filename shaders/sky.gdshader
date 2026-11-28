@@ -31,7 +31,7 @@ void sky() {
 	float h = d.y;
 	vec2 dh = normalize(d.xz + vec2(1e-5));
 	vec2 sh = normalize(sun.xz + vec2(1e-5));
-	float toward = dot(dh, sh) * 0.5 + 0.5;
+	float toward = clamp(dot(dh, sh) * 0.5 + 0.5, 0.0, 1.0);
 
 	vec3 horizon = mix(horizon_cool, horizon_warm, pow(toward, 3.0));
 	float hpos = max(h, 0.0);
@@ -41,7 +41,8 @@ void sky() {
 	float glow = pow(toward, 6.0) * exp(-hpos * 9.0);
 	col += horizon_warm * glow * glow_energy * 0.6;
 	// Belt of Venus (pink band opposite the sun)
-	float belt = pow(1.0 - toward, 3.0) * exp(-pow((hpos - 0.12) / 0.08, 2.0));
+	float bh = (hpos - 0.12) / 0.08;
+	float belt = pow(1.0 - toward, 3.0) * exp(-bh * bh);
 	col += vec3(0.55, 0.35, 0.45) * belt * 0.35;
 
 	if (h > 0.0) {
@@ -66,5 +67,5 @@ void sky() {
 	} else {
 		col = mix(horizon * 0.6, ground_color, smoothstep(0.0, -0.15, h));
 	}
-	COLOR = col * sky_energy;
+	COLOR = max(col, vec3(0.0)) * sky_energy;
 }

@@ -30,6 +30,8 @@ var photo_speed := 4.0
 var input_enabled := true
 var look_target: Object = null
 var surface := "snow"
+## Scripted movement (world-space direction) used by automated QC tests.
+var auto_move := Vector3.ZERO
 
 var _fs_player: AudioStreamPlayer
 var _fs_playback: AudioStreamGeneratorPlayback
@@ -169,6 +171,8 @@ func _physics_process(delta: float) -> void:
 		if dir.length() > 1.0:
 			dir = dir.normalized()
 		sprinting = Input.is_action_pressed("sprint")
+	if auto_move != Vector3.ZERO:
+		dir = auto_move.normalized()
 	var target_speed := SPRINT_SPEED if sprinting else WALK_SPEED
 	var hv := Vector3(velocity.x, 0, velocity.z)
 	var target := dir * target_speed

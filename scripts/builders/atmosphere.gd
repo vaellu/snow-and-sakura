@@ -6,6 +6,7 @@ extends RefCounted
 const SKY := preload("res://shaders/sky.gdshader")
 const FOG := preload("res://shaders/height_fog.gdshader")
 
+const SCREEN_READ_LAYER := 1 << 10
 const SUN_DIR := Vector3(-0.56, 0.11, -0.82)   # direction *towards* the low sun (NW)
 
 static func build(root: Node3D) -> Dictionary:
@@ -23,11 +24,11 @@ static func build(root: Node3D) -> Dictionary:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 1.0
-	env.ambient_light_energy = 0.55
+	env.ambient_light_energy = 0.45
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.15
+	env.tonemap_exposure = 0.95
 	env.tonemap_white = 6.0
 
 	env.ssr_enabled = true
@@ -156,6 +157,9 @@ static func add_reflection_probe(parent: Node3D, pos: Vector3, size: Vector3, in
 	rp.update_mode = ReflectionProbe.UPDATE_ONCE
 	rp.enable_shadows = true
 	rp.max_distance = 0.0
+	# screen-texture materials (frosted glass) have no valid screen buffer in
+	# the probe pass; keep them out of the captures.
+	rp.cull_mask = 0xFFFFF & ~SCREEN_READ_LAYER
 	if interior:
 		rp.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 		rp.ambient_color = Color(0.25, 0.16, 0.09)

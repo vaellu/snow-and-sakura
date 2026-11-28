@@ -7,6 +7,11 @@ extends RefCounted
 var st := SurfaceTool.new()
 var vcount := 0
 var color := Color.WHITE
+## When true every vertex also carries UV2 (set via `uv2`). Must be decided
+## before the first vertex is added.
+var use_uv2 := false
+var uv2 := Vector2.ZERO
+var _face_n := Vector3.UP
 
 func _init() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -18,9 +23,15 @@ func is_empty() -> bool:
 # Low level
 # --------------------------------------------------------------------------
 func _vert(p: Vector3, n: Vector3, uv: Vector2, c: Color) -> void:
+	# never emit a zero/NaN normal: a single NaN texel poisons reflection-probe
+	# cubemaps (their mip filtering spreads it everywhere).
+	if not n.is_finite() or n.length_squared() < 1e-10:
+		n = _face_n if _face_n.length_squared() > 1e-10 else Vector3.UP
 	st.set_color(c)
 	st.set_normal(n)
 	st.set_uv(uv)
+	if use_uv2:
+		st.set_uv2(uv2)
 	st.add_vertex(p)
 	vcount += 1
 
@@ -29,6 +40,11 @@ func _vert(p: Vector3, n: Vector3, uv: Vector2, c: Color) -> void:
 func tri_n(a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3,
 		ua: Vector2, ub: Vector2, uc: Vector2, col: Color = color) -> void:
 	var face := (b - a).cross(c - a)
+	if face.length_squared() < 1e-14:
+		return   # degenerate triangle: skip
+	_face_n = face.normalized()
+	if _face_n.dot(na + nb + nc) < 0.0:
+		_face_n = -_face_n
 	if face.dot(na + nb + nc) > 0.0:
 		_vert(a, na, ua, col); _vert(c, nc, uc, col); _vert(b, nb, ub, col)
 	else:
@@ -48,7 +64,12 @@ func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3,
 ## Quad with automatic flat normal (pointing to `facing` side if given).
 func quad_auto(a: Vector3, b: Vector3, c: Vector3, d: Vector3, facing := Vector3.ZERO,
 		col: Color = color) -> void:
-	var n := (b - a).cross(d - a).normalized()
+	var n := (b - a).cross(d - a)
+	if n.length_squared() < 1e-12:
+		n = (c - a).cross(d - b)
+	if n.length_squared() < 1e-12:
+		n = facing if facing != Vector3.ZERO else Vector3.UP
+	n = n.normalized()
 	if facing != Vector3.ZERO and n.dot(facing) < 0.0:
 		n = -n
 	var u := (b - a).normalized()
@@ -322,6 +343,22 @@ func grid(xf: Transform3D, x0: float, z0: float, x1: float, z1: float, nx: int, 
 			var ud := Vector2((d[0] as Vector3).x, (d[0] as Vector3).z)
 			tri_n(wa, wb, wc, na, nb, nc, ua, ub, uc, col)
 			tri_n(wa, wc, wd, na, nc, nd, ua, uc, ud, col)
+
+## Flat rectangle (e.g. a window pane) centred at `center`, spanning `w` along
+## `right` and `h` along `up`, facing `right x up`... auto-oriented toward
+## `facing`. UV is metres from the bottom-left corner, UV2 = (w, h).
+func panel(center: Vector3, right: Vector3, up: Vector3, w: float, h: float, facing: Vector3,
+		col: Color = color) -> void:
+	var r := right.normalized() * w * 0.5
+	var u := up.normalized() * h * 0.5
+	var a := center - r - u
+	var b := center + r - u
+	var c := center + r + u
+	var d := center - r + u
+	var prev := uv2
+	uv2 = Vector2(w, h)
+	quad(a, b, c, d, facing.normalized(), Vector2(0, 0), Vector2(w, 0), Vector2(w, h), Vector2(0, h), col)
+	uv2 = prev
 
 # --------------------------------------------------------------------------
 func commit(material: Material = null) -> ArrayMesh:

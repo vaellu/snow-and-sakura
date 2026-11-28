@@ -58,7 +58,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 n = normalize(v_onrm);
+	vec3 n = normalize(v_onrm + vec3(0.0, 1e-5, 0.0));
 	vec3 w = tri_w(n);
 	vec3 p = v_opos * tex_scale;
 	float d = tri_detail(p, w);
@@ -154,7 +154,7 @@ void fragment() {
 
 	// world-space normal of the perturbed surface
 	vec3 wn = normalize(mat3(MODEL_MATRIX) * onrm);
-	vec3 gn = normalize(v_wnrm);
+	vec3 gn = normalize(v_wnrm + vec3(0.0, 1e-5, 0.0));
 
 	// ---------- Snow layer ----------
 	float sn_low = texture(detail_tex, v_wpos.xz * 0.07 + vec2(0.31, 0.77)).r;
