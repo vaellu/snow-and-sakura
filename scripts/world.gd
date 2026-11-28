@@ -3,6 +3,7 @@
 extends Node3D
 
 const L := preload("res://scripts/proc/layout.gd")
+const Mats := preload("res://scripts/proc/materials.gd")
 const Atmosphere := preload("res://scripts/builders/atmosphere.gd")
 const Terrain := preload("res://scripts/builders/terrain.gd")
 const Railway := preload("res://scripts/builders/railway.gd")
@@ -10,6 +11,8 @@ const Izakaya := preload("res://scripts/builders/izakaya.gd")
 const TownBuilder := preload("res://scripts/builders/town.gd")
 const StreetsBuilder := preload("res://scripts/builders/streets.gd")
 const CrossingScript := preload("res://scripts/actors/crossing.gd")
+const SakuraBuilder := preload("res://scripts/builders/sakura.gd")
+const Weather := preload("res://scripts/builders/weather.gd")
 const PlayerScript := preload("res://scripts/actors/player.gd")
 const HudScript := preload("res://scripts/ui/hud.gd")
 const VerifyScript := preload("res://scripts/verify.gd")
@@ -25,6 +28,8 @@ var build_ms := {}
 var crossing: Node3D
 var izakaya: Dictionary
 var town: Node3D
+var sakura: RefCounted
+var weather: Dictionary
 
 static func has_flag(flag: String) -> bool:
 	return flag in OS.get_cmdline_args() or flag in OS.get_cmdline_user_args()
@@ -44,6 +49,13 @@ func _ready() -> void:
 		var reserved: Array[PackedVector2Array] = [Izakaya.footprint()]
 		town = TownBuilder.new().build_town(self, reserved))
 	_timed("streets", func() -> void: StreetsBuilder.new().build_streets(self, town))
+	_timed("sakura", func() -> void:
+		sakura = SakuraBuilder.new()
+		sakura.call("build_trees", self))
+	_timed("weather", func() -> void:
+		var canopy: Array[Vector3] = sakura.get("canopy_points") if sakura else ([] as Array[Vector3])
+		var steam: Array[Vector3] = izakaya.get("steam_points", [] as Array[Vector3])
+		weather = Weather.build(self, canopy, steam))
 	_timed("probes", func() -> void: _reflection_probes())
 	_apply_debug_flags()
 	_spawn_player()
@@ -87,7 +99,7 @@ func verify_shot_overrides(_shots: Array) -> Array:
 		{"name": "02_crossing", "pos": L.rail_to_world(-15.0, 8.2, 1.65), "look": L.rail_to_world(4.0, -6.0, 1.6)},
 		{"name": "03_alley", "pos": L.rail_to_world(-32.0, -10.6, 1.65), "look": L.rail_to_world(2.0, -14.5, 2.2)},
 		{"name": "04_interior", "pos": iz * Vector3(3.9, 1.55, -1.2), "look": iz * Vector3(-0.8, 1.15, -4.6)},
-		{"name": "05_overview", "pos": Vector3(-24.0, 15.0, 36.0), "look": Vector3(4.0, 0.0, -4.0)},
+		{"name": "05_overview", "pos": Vector3(-30.0, 24.0, 44.0), "look": Vector3(2.0, 0.0, -4.0)},
 		{"name": "06_doorstep", "pos": iz * Vector3(-2.9, 1.6, 2.4), "look": Vector3(0.0, 1.5, 6.0)},
 	]
 
@@ -141,6 +153,18 @@ func _spawn_player() -> void:
 	player.connect("photo_mode_changed", func(a: bool) -> void: hud.call("set_photo_mode", a))
 	if verify_mode:
 		hud.visible = false
+
+func _exit_tree() -> void:
+	# release statically cached procedural textures/materials cleanly
+	Mats.clear_cache()
+	(load("res://scripts/builders/props.gd") as GDScript).call("clear_cache")
+
+func _process(_delta: float) -> void:
+	# keep the dense snow layer centred on whichever camera is active
+	if weather.has("snow_near"):
+		var cam := get_viewport().get_camera_3d()
+		if cam:
+			(weather["snow_near"] as Node3D).global_position = cam.global_position + Vector3(0, 6.0, 0)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("fullscreen"):

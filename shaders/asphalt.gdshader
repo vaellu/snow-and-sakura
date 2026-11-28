@@ -105,7 +105,7 @@ void fragment() {
 	float lane_mid = 1.0 - smoothstep(0.15, 0.6, abs(ax - 2.0));
 	float slush_mid = smoothstep(0.78, 0.9, lane_mid * 0.45 + slush_n * 0.6) * 0.7;
 	float slush_center = smoothstep(0.78, 0.9, (1.0 - smoothstep(0.2, 0.6, ax)) * 0.45 + slush_n * 0.6) * 0.6;
-	float slush = max(max(slush_edge, slush_mid * 0.6), slush_center * 0.6) * (1.0 - puddle) * (1.0 - deck * 0.7);
+	float slush = max(max(slush_edge, slush_mid * 0.35), slush_center * 0.35) * (1.0 - puddle) * (1.0 - deck * 0.7);
 
 	col *= mix(1.0, 0.55, damp);
 	rough = mix(rough, 0.32, damp);

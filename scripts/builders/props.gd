@@ -48,7 +48,7 @@ static func label(parent: Node3D, text: String, xf: Transform3D, size: float, co
 	return l
 
 static func window_material() -> ShaderMaterial:
-	return Mats.shader_mat("__window", WINDOW, {"detail_tex": Mats.detail(), "emission_scale": 1.5})
+	return Mats.shader_mat("__window", WINDOW, {"detail_tex": Mats.detail(), "emission_scale": 1.1})
 
 static func new_window_mb() -> MB:
 	var mb := MB.new()
@@ -188,3 +188,8 @@ static func potted_plant(pot: MB, leaves: MB, pos: Vector3, rng: RandomNumberGen
 		var t := float(i) / 8.0
 		prof.append(Vector2(sin(t * PI) * r * 1.3, -cos(t * PI) * r * 1.2))
 	leaves.lathe(Transform3D(Basis(), pos + Vector3(0, r * 1.6 + r * 1.0, 0)), prof, 10)
+
+static func clear_cache() -> void:
+	_fonts.clear()
+	_lantern_cache.clear()
+	_lantern_mesh = null

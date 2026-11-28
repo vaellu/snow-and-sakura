@@ -159,3 +159,7 @@ static func std_emissive(key: String, col: Color, energy: float, unshaded := fal
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_mat[key] = m
 	return m
+
+static func clear_cache() -> void:
+	_tex.clear()
+	_mat.clear()

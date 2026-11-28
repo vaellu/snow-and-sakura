@@ -73,7 +73,7 @@ void fragment() {
 		// mullions
 		frame = max(frame, step(abs(fract(uv.x / 1.8) - 0.5), 0.012) * step(1.8, sz.x));
 		frame = max(frame, step(abs(uv.y - 2.2), 0.02));
-		emis = base;
+		emis = base * 0.7;
 		alb = vec3(0.02);
 		rough = 0.04;
 	} else {

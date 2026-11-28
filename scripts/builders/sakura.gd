@@ -1,0 +1,206 @@
+## Somei Yoshino cherry trees: recursive branching trunks (tapered tubes with
+## organic bends, bark + world-space snow on top), umbrella-shaped crowns of
+## instanced blossom-cluster cards, and fallen petals scattered underneath.
+## Trees line the railway and arch over it; branches are pruned out of the
+## train/catenary clearance envelope like real line-side trees.
+extends RefCounted
+
+const MB := preload("res://scripts/proc/mesh_builder.gd")
+const Mats := preload("res://scripts/proc/materials.gd")
+const L := preload("res://scripts/proc/layout.gd")
+const BLOSSOM := preload("res://shaders/blossom.gdshader")
+const PETAL := preload("res://shaders/petal.gdshader")
+
+const MAX_DEPTH := 6
+
+var rng := RandomNumberGenerator.new()
+var bark: MB
+var cards: Array[Transform3D] = []
+var card_var: Array[float] = []
+var crown_center := Vector3.ZERO
+var tree_count := 0
+var canopy_points: Array[Vector3] = []   # world positions (petal emitters)
+var ground_petals: Array[Transform3D] = []
+
+static func blossom_material() -> ShaderMaterial:
+	return Mats.shader_mat("__blossom", BLOSSOM, {})
+
+static func petal_material(flutter: float, key: String) -> ShaderMaterial:
+	return Mats.shader_mat("__petal_" + key, PETAL, {"flutter": flutter})
+
+func build_trees(root: Node3D) -> Node3D:
+	rng.seed = 3377
+	var node := Node3D.new()
+	node.name = "Sakura"
+	root.add_child(node)
+	var rx := L.rail_xform()
+	# (rail x, side) pairs along both sides of the tracks
+	var spots := [
+		[-50.0, 1.0], [-37.0, 1.0], [-24.0, 1.0], [17.0, 1.0], [30.0, 1.0], [44.0, 1.0], [57.0, 1.0],
+		[-56.0, -1.0], [-43.0, -1.0], [-30.0, -1.0], [-17.5, -1.0], [24.0, -1.0], [37.0, -1.0], [50.0, -1.0],
+	]
+	for sp in spots:
+		var xr: float = sp[0] + rng.randf_range(-1.5, 1.5)
+		var zs: float = sp[1]
+		var base := Vector3(xr, 0.0, zs * rng.randf_range(7.6, 8.0))
+		_tree(node, rx, base, Vector3(0, 0, -zs))
+	_ground_petal_multimesh(node)
+	print("[Sakura] %d trees, %d blossom cards, %d fallen petals" % [tree_count, _total_cards, ground_petals.size()])
+	return node
+
+var _total_cards := 0
+
+func _tree(parent: Node3D, frame: Transform3D, base: Vector3, lean_dir: Vector3, scale := 1.0) -> void:
+	bark = MB.new()
+	cards.clear()
+	card_var.clear()
+	var lean := deg_to_rad(rng.randf_range(12.0, 22.0))
+	var dir := (Vector3.UP * cos(lean) + lean_dir.normalized() * sin(lean)).normalized()
+	crown_center = base + dir * 3.2 * scale + Vector3(0, 2.2 * scale, 0)
+	_grow(frame, base + Vector3(0, -0.2, 0), dir, 3.1 * scale, 0.3 * scale, 0)
+	# root flare
+	for i in 5:
+		var a := TAU * i / 5.0 + rng.randf() * 0.5
+		var rd := Vector3(cos(a), 0, sin(a))
+		var pts := PackedVector3Array([base + Vector3(0, 0.5, 0), base + rd * 0.35 + Vector3(0, 0.12, 0), base + rd * 0.7 + Vector3(0, -0.05, 0)])
+		bark.tube(pts, PackedFloat32Array([0.18 * scale, 0.1 * scale, 0.03]), 6)
+	var t := Node3D.new()
+	t.name = "SomeiYoshino_%d" % tree_count
+	t.transform = frame
+	parent.add_child(t)
+	bark.to_instance(t, Mats.surface("bark"), "Branches")
+	# blossom crown
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	mm.mesh = q
+	mm.instance_count = cards.size()
+	for i in cards.size():
+		mm.set_instance_transform(i, cards[i])
+		mm.set_instance_custom_data(i, Color(0, 0, 0, card_var[i]))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "BlossomCardsMM"
+	mmi.multimesh = mm
+	mmi.material_override = blossom_material()
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	t.add_child(mmi)
+	_total_cards += cards.size()
+	# remember crown sample points (world) for petal emitters, and drop petals
+	var cw := frame * crown_center
+	canopy_points.append(cw)
+	for i in 220:
+		var r := sqrt(rng.randf()) * 6.5 * scale
+		var a := rng.randf() * TAU
+		var p := cw + Vector3(cos(a) * r, 0, sin(a) * r)
+		p.y = _ground_y(p)
+		if p.y < -1.0:
+			continue
+		var b := Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, -PI * 0.5 + rng.randf_range(-0.25, 0.25))
+		ground_petals.append(Transform3D(b.scaled(Vector3.ONE * rng.randf_range(0.022, 0.032)), p + Vector3(0, 0.012, 0)))
+	tree_count += 1
+
+## Approximate surface height for scattering fallen petals.
+func _ground_y(p: Vector3) -> float:
+	var s := absf(L.rail_s(p))
+	if absf(p.x) < L.ROAD_HALF:
+		return L.road_surface(p.x, p.z)
+	if absf(p.x) < L.STREET_EDGE:
+		return L.road_surface(p.x, p.z) + L.CURB_H * L.curb_factor(p.x, p.z)
+	if s < L.BALLAST_TOP_HALF:
+		return L.BALLAST_TOP + L.SLEEPER_H * 0.5
+	if s < L.BALLAST_BOTTOM_HALF:
+		return L.BALLAST_TOP * (L.BALLAST_BOTTOM_HALF - s) / (L.BALLAST_BOTTOM_HALF - L.BALLAST_TOP_HALF)
+	if s > L.ALLEY_Z - L.ALLEY_HALF and s < L.ALLEY_Z + L.ALLEY_HALF:
+		return 0.035
+	if s > L.ROW_NEAR:
+		return -10.0
+	return 0.0
+
+func _pruned(frame: Transform3D, p: Vector3) -> bool:
+	var s := absf(p.z)
+	if s < 4.3 and p.y < 7.0:
+		return true      # train + catenary envelope
+	if s > L.ROW_NEAR - 0.3 and p.y < 6.5:
+		return true      # don't grow into the houses
+	if s > L.ALLEY_Z - L.ALLEY_HALF and s < L.ROW_NEAR and p.y < 2.6:
+		return true      # headroom over the alley
+	return false
+
+func _grow(frame: Transform3D, p: Vector3, dir: Vector3, length: float, radius: float, depth: int) -> void:
+	var pts := PackedVector3Array([p])
+	var rads := PackedFloat32Array([radius])
+	var steps := 4 if depth < 3 else 3
+	var cur := p
+	var d := dir
+	var end_r := radius * (0.72 if depth == 0 else 0.62)
+	for i in steps:
+		var wob := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.4, 0.6), rng.randf_range(-1, 1)) * (0.18 + depth * 0.04)
+		# Somei Yoshino: spreading crown, tips droop slightly under the blossoms
+		var gravity := Vector3(0, -0.06 * depth, 0) if depth >= 3 else Vector3(0, 0.05, 0)
+		d = (d + wob + gravity).normalized()
+		cur += d * (length / steps)
+		pts.append(cur)
+		rads.append(lerpf(radius, end_r, float(i + 1) / steps))
+	if _pruned(frame, cur) and depth > 0:
+		return
+	var segs := 10 if depth == 0 else (8 if depth == 1 else (6 if depth < 4 else 4))
+	bark.tube(pts, rads, segs, Color.WHITE, depth >= MAX_DEPTH - 1)
+	# blossoms along the outer branches
+	if depth >= 3:
+		var n_along := 2 + depth
+		for k in n_along:
+			var t := rng.randf_range(0.3, 1.0)
+			var idx := int(t * (pts.size() - 1))
+			_cluster(pts[idx], 0.35 + 0.1 * depth, 2)
+	if depth >= MAX_DEPTH or end_r < 0.02:
+		_cluster(cur, 0.7, 9)
+		return
+	var n_child := 3 if depth == 0 else (rng.randi_range(2, 3) if depth < 4 else 2)
+	var base_az := rng.randf() * TAU
+	for c in n_child:
+		var az := base_az + TAU * c / n_child + rng.randf_range(-0.4, 0.4)
+		var spread := deg_to_rad(rng.randf_range(28.0, 48.0) if depth > 0 else rng.randf_range(35.0, 55.0))
+		var side := d.cross(Vector3.UP)
+		if side.length() < 0.01:
+			side = Vector3.RIGHT
+		side = side.normalized().rotated(d, az)
+		var nd := d.rotated(side, spread).normalized()
+		# keep the crown umbrella-shaped: push early limbs outward and level
+		if depth <= 1:
+			var flat := Vector3(nd.x, 0, nd.z).normalized()
+			nd = (nd * 0.6 + flat * 0.4 + Vector3(0, 0.2, 0)).normalized()
+		var nl := length * rng.randf_range(0.66, 0.82)
+		if depth == 0:
+			nl = length * rng.randf_range(0.95, 1.15)
+		_grow(frame, cur, nd, nl, end_r * rng.randf_range(0.7, 0.85), depth + 1)
+
+func _cluster(center: Vector3, radius: float, count: int) -> void:
+	for i in count:
+		var off := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.6, 0.8), rng.randf_range(-1, 1)).normalized() * radius * sqrt(rng.randf())
+		var p := center + off
+		var out := (p - crown_center).normalized()
+		out = (out + Vector3(0, 0.6, 0) + Vector3(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5))).normalized()
+		var x := out.cross(Vector3.UP if absf(out.y) < 0.95 else Vector3.RIGHT).normalized()
+		x = x.rotated(out, rng.randf() * TAU)
+		var y := out.cross(x).normalized()
+		var s := rng.randf_range(0.42, 0.68)
+		cards.append(Transform3D(Basis(x * s, y * s, out * s), p))
+		card_var.append(rng.randf())
+
+func _ground_petal_multimesh(parent: Node3D) -> void:
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = q
+	mm.instance_count = ground_petals.size()
+	for i in ground_petals.size():
+		mm.set_instance_transform(i, ground_petals[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "FallenPetalsMM"
+	mmi.multimesh = mm
+	mmi.material_override = Mats.shader_mat("__petal_ground", PETAL, {"flutter": 0.0, "wet": 0.6})
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)

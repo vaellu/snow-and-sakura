@@ -236,6 +236,6 @@ static func _embankments(parent: Node3D) -> void:
 			return lerpf(top - 0.01, -0.06, smoothstep(0.0, 1.0, t)) + bump * t * (1.0 - t)
 		var xf := Transform3D(Basis.from_scale(Vector3(sg, 1, 1)), Vector3.ZERO)
 		mb.grid(xf, L.STREET_EDGE, -12.5, L.STREET_EDGE + w, 12.5, 6, 60, fn)
-	var mi := mb.to_instance(parent, Mats.surface("ballast", {"snow_patchiness": 0.3, "tex_scale": 0.9}), "CrossingEmbankment")
+	var mi := mb.to_instance(parent, Mats.surface("snow", {"snow_patchiness": 0.3}), "CrossingEmbankment")
 	var body := static_body(parent, "EmbankmentBody", "gravel")
 	add_trimesh(body, mi.mesh)
