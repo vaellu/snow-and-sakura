@@ -1,0 +1,223 @@
+## Ground, road network, sidewalks, stone alleys, snow banks, distant mountains.
+extends RefCounted
+
+const MB := preload("res://scripts/proc/mesh_builder.gd")
+const Mats := preload("res://scripts/proc/materials.gd")
+const L := preload("res://scripts/proc/layout.gd")
+
+static var _noise: FastNoiseLite
+
+static func n2(x: float, z: float) -> float:
+	if _noise == null:
+		_noise = FastNoiseLite.new()
+		_noise.seed = 42
+		_noise.frequency = 0.08
+		_noise.fractal_octaves = 3
+	return _noise.get_noise_2d(x, z)
+
+static func static_body(parent: Node, name: String, surface: String) -> StaticBody3D:
+	var sb := StaticBody3D.new()
+	sb.name = name
+	sb.set_meta("surface", surface)
+	parent.add_child(sb)
+	return sb
+
+static func add_trimesh(body: StaticBody3D, mesh: ArrayMesh, xf := Transform3D.IDENTITY) -> void:
+	if mesh == null:
+		return
+	var cs := CollisionShape3D.new()
+	cs.shape = mesh.create_trimesh_shape()
+	cs.transform = xf
+	body.add_child(cs)
+
+static func add_box_collider(body: StaticBody3D, xf: Transform3D, size: Vector3) -> void:
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	cs.shape = bs
+	cs.transform = xf
+	body.add_child(cs)
+
+static func build(root: Node3D) -> void:
+	var terrain := Node3D.new()
+	terrain.name = "Terrain"
+	root.add_child(terrain)
+	_ground(terrain)
+	_mountains(terrain)
+	_road(terrain)
+	_sidewalks(terrain)
+	_alleys(terrain)
+	_snowbanks(terrain)
+	_bounds(terrain)
+
+# --------------------------------------------------------------------------
+static func ground_height(x: float, z: float) -> float:
+	var r := maxf(absf(x), absf(z))
+	var t := smoothstep(70.0, 140.0, r)
+	return t * (1.5 + n2(x * 0.15, z * 0.15) * 2.5) - 0.02 * (1.0 - t)
+
+static func _ground(parent: Node3D) -> void:
+	var mb := MB.new()
+	mb.grid(Transform3D.IDENTITY, -150, -150, 150, 150, 150, 150, func(x: float, z: float) -> float: return ground_height(x, z))
+	var mi := mb.to_instance(parent, Mats.surface("snow"), "SnowGround")
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var body := static_body(parent, "GroundBody", "snow")
+	var cs := CollisionShape3D.new()
+	cs.shape = WorldBoundaryShape3D.new()
+	body.add_child(cs)
+
+static func mountain_height(x: float, z: float) -> float:
+	var r := Vector2(x, z).length()
+	if r < 260.0:
+		return -6.0
+	var ang := atan2(z, x)
+	var ridge := 1.0 - absf(n2(cos(ang) * 9.0, sin(ang) * 9.0 + r * 0.004))
+	var ridge2 := 1.0 - absf(n2(x * 0.012 + 50.0, z * 0.012))
+	var h := smoothstep(420.0, 1300.0, r) * (40.0 + 190.0 * ridge * ridge + 60.0 * ridge2)
+	h += smoothstep(260.0, 420.0, r) * (6.0 + n2(x * 0.05, z * 0.05) * 6.0)
+	return h
+
+static func _mountains(parent: Node3D) -> void:
+	var mb := MB.new()
+	mb.grid(Transform3D.IDENTITY, -1800, -1800, 1800, 1800, 140, 140, func(x: float, z: float) -> float: return mountain_height(x, z))
+	var mi := mb.to_instance(parent, Mats.surface("mountain"), "Mountains")
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+
+# --------------------------------------------------------------------------
+static func _road(parent: Node3D) -> void:
+	var mb := MB.new()
+	var h := L.ROAD_HALF
+	mb.grid(Transform3D.IDENTITY, -h, -70, h, 70, 16, 280, func(x: float, z: float) -> float: return L.road_surface(x, z))
+	var mesh := mb.commit(Mats.asphalt())
+	var mi := MeshInstance3D.new()
+	mi.name = "MainRoad"
+	mi.mesh = mesh
+	parent.add_child(mi)
+	var body := static_body(parent, "RoadBody", "asphalt")
+	add_trimesh(body, mesh)
+
+static func _sidewalks(parent: Node3D) -> void:
+	var top := MB.new()
+	var curb := MB.new()
+	var body := static_body(parent, "SidewalkBody", "asphalt")
+	var x0 := L.ROAD_HALF
+	var xc := L.ROAD_HALF + 0.2
+	var x1 := L.STREET_EDGE
+	var nz := 280
+	for side: float in [-1.0, 1.0]:
+		var sg: float = side
+		var hfn := func(x: float, z: float) -> float:
+			var ax := absf(x)
+			return L.road_surface(ax * sg, z) + L.CURB_H * L.curb_factor(ax * sg, z)
+		# curb stone top and sidewalk slabs (built on +x then mirrored by sign)
+		var xf := Transform3D(Basis.from_scale(Vector3(sg, 1, 1)), Vector3.ZERO)
+		curb.grid(xf, x0, -70, xc, 70, 1, nz, hfn)
+		top.grid(xf, xc, -70, x1, 70, 4, nz, hfn)
+		# vertical curb face and outer face
+		for j in nz:
+			var za := lerpf(-70, 70, float(j) / nz)
+			var zb := lerpf(-70, 70, float(j + 1) / nz)
+			var ra := L.road_surface(x0 * sg, za)
+			var rb := L.road_surface(x0 * sg, zb)
+			var ta: float = hfn.call(x0 * sg, za)
+			var tb: float = hfn.call(x0 * sg, zb)
+			if ta - ra > 0.002 or tb - rb > 0.002:
+				curb.quad_auto(Vector3(x0 * sg, ra, za), Vector3(x0 * sg, rb, zb), Vector3(x0 * sg, tb, zb), Vector3(x0 * sg, ta, za), Vector3(-sg, 0, 0))
+			var oa: float = hfn.call(x1 * sg, za)
+			var ob: float = hfn.call(x1 * sg, zb)
+			curb.quad_auto(Vector3(x1 * sg, -0.05, za), Vector3(x1 * sg, -0.05, zb), Vector3(x1 * sg, ob, zb), Vector3(x1 * sg, oa, za), Vector3(sg, 0, 0))
+	var m1 := top.commit(Mats.surface("sidewalk"))
+	var m2 := curb.commit(Mats.surface("curb"))
+	for m in [m1, m2]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = m
+		parent.add_child(mi)
+		add_trimesh(body, m)
+
+## Stone-paved pedestrian alleys parallel to the railway (rail frame).
+static func _alleys(parent: Node3D) -> void:
+	var mb := MB.new()
+	var gutter := MB.new()
+	var rx := L.rail_xform()
+	var far := 90.0
+	for zc: float in [-L.ALLEY_Z, L.ALLEY_Z]:
+		var z0: float = zc - L.ALLEY_HALF
+		var z1: float = zc + L.ALLEY_HALF
+		for side: float in [-1.0, 1.0]:
+			var edge := L.STREET_EDGE * side
+			var xa0 := L.rail_x_at_world_x(edge, z0)
+			var xa1 := L.rail_x_at_world_x(edge, z1)
+			var xf0 := far * side
+			# quad from the street edge outwards
+			var y := 0.035
+			var a := Vector3(xa0, y, z0); var b := Vector3(xf0, y, z0)
+			var c := Vector3(xf0, y, z1); var d := Vector3(xa1, y, z1)
+			mb.quad_auto(a, b, c, d, Vector3.UP)
+			# edge kerbs and gutter on the building side
+			var gz0: float = z1 if zc > 0 else z0 - 0.4
+			var gz1: float = gz0 + 0.4
+			var gx0 := L.rail_x_at_world_x(edge, gz0)
+			var gx1 := L.rail_x_at_world_x(edge, gz1)
+			gutter.quad_auto(Vector3(gx0, 0.05, gz0), Vector3(xf0, 0.05, gz0), Vector3(xf0, 0.05, gz1), Vector3(gx1, 0.05, gz1), Vector3.UP)
+	var alley_mesh := mb.commit(Mats.surface("pavers"))
+	var mi := MeshInstance3D.new()
+	mi.name = "Alleys"
+	mi.mesh = alley_mesh
+	mi.transform = rx
+	parent.add_child(mi)
+	gutter.to_instance(parent, Mats.surface("concrete_tile", {"pattern_size": 0.5}), "Gutters").transform = rx
+	var body := static_body(parent, "AlleyBody", "stone")
+	add_trimesh(body, alley_mesh, rx)
+
+## Plowed, slushy snow banks along the kerbs and sidewalk edges.
+static func _snowbanks(parent: Node3D) -> void:
+	var mb := MB.new()
+	var clean := MB.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1234
+	for side: float in [-1.0, 1.0]:
+		var sg: float = side
+		var z := -68.0
+		while z < 68.0:
+			var seg_len := rng.randf_range(4.0, 11.0)
+			var z_end := minf(z + seg_len, 68.0)
+			# keep the crossing deck, its approach and alley mouths clear
+			var ok := true
+			for zz in [z, (z + z_end) * 0.5, z_end]:
+				var s := absf(L.rail_s(Vector3(3.8 * sg, 0, zz)))
+				if s < 13.0 or absf(s - L.ALLEY_Z) < 3.2:
+					ok = false
+			if ok:
+				_bank(mb, Vector3(3.72 * sg, 0, 0), z, z_end, 0.55, rng.randf_range(0.22, 0.42), sg, rng.randi())
+				_bank(clean, Vector3((L.STREET_EDGE - 0.35) * sg, 0, 0), z, z_end, 0.7, rng.randf_range(0.25, 0.5), sg, rng.randi())
+			z = z_end + rng.randf_range(0.8, 3.5)
+	mb.to_instance(parent, Mats.surface("snow_dirty"), "RoadSnowBanks")
+	clean.to_instance(parent, Mats.surface("snow", {"snow_threshold": 0.1}), "SidewalkSnowBanks")
+
+static func _bank(mb: MB, base: Vector3, z0: float, z1: float, width: float, height: float, sg: float, seed: int) -> void:
+	var n := FastNoiseLite.new()
+	n.seed = seed
+	n.frequency = 0.6
+	var segs := maxi(4, int((z1 - z0) * 3.0))
+	var hw := width * 0.5
+	var fn := func(x: float, z: float) -> float:
+		var zt := (z - z0) / (z1 - z0)
+		var endf := sin(clampf(zt, 0.0, 1.0) * PI)
+		endf = pow(endf, 0.35)
+		var across := 1.0 - pow(absf(x) / hw, 2.0)
+		var hh := height * (0.75 + 0.5 * n.get_noise_2d(z * 1.0, x * 2.0)) * endf
+		var bump := n.get_noise_2d(z * 4.0 + 10.0, x * 6.0) * 0.04
+		var gy := L.road_surface(base.x, z) + (L.CURB_H * L.curb_factor(base.x, z) if absf(base.x) > L.ROAD_HALF else 0.0)
+		return gy - 0.03 + maxf(0.0, pow(maxf(across, 0.0), 0.6) * hh + bump * across)
+	mb.grid(Transform3D(Basis(), Vector3(base.x, 0, 0)), -hw, z0, hw, z1, 6, segs, fn)
+
+static func _bounds(parent: Node3D) -> void:
+	var body := StaticBody3D.new()
+	body.name = "WorldBounds"
+	parent.add_child(body)
+	var e := 64.0
+	for xf in [Transform3D(Basis(), Vector3(e, 5, 0)), Transform3D(Basis(), Vector3(-e, 5, 0))]:
+		add_box_collider(body, xf, Vector3(1, 10, 2 * e))
+	for xf in [Transform3D(Basis(), Vector3(0, 5, e)), Transform3D(Basis(), Vector3(0, 5, -e))]:
+		add_box_collider(body, xf, Vector3(2 * e, 10, 1))

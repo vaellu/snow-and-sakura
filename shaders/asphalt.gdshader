@@ -1,0 +1,135 @@
+// Wet melting-snow asphalt for the main road, including the level-crossing deck.
+// World-space: road runs along Z, |x| < road_half. Track centreline passes the
+// origin with normal `track_n` (xz).
+shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+
+uniform sampler2D detail_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec2 track_n = vec2(-0.2588, 0.9659);
+uniform vec2 track_d = vec2(0.9659, 0.2588);
+uniform float road_half = 4.0;
+uniform float crossing_half = 5.0;
+uniform float track_c = 1.9;
+uniform float gauge = 1.067;
+uniform float puddle_amount = 0.5;
+
+varying vec3 v_wpos;
+
+void vertex() {
+	v_wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+float band(float x, float c, float hw, float aa) {
+	return 1.0 - smoothstep(hw, hw + aa, abs(x - c));
+}
+
+void fragment() {
+	vec2 xz = v_wpos.xz;
+	float x = xz.x;
+	float z = xz.y;
+	float ax = abs(x);
+	float s = dot(xz, track_n);
+	float t = dot(xz, track_d);
+	float abs_s = abs(s);
+
+	float d_mid = texture(detail_tex, xz * 0.31).r;
+	float d_fine = texture(detail_tex, xz * 2.7 + 0.13).r;
+	float d_big = texture(detail_tex, xz * 0.043 + 0.71).r;
+	float d_spk = texture(detail_tex, xz * 9.0).r;
+
+	vec3 col = vec3(0.072, 0.072, 0.078) * (0.7 + 0.6 * d_fine) * (0.8 + 0.35 * d_big);
+	col += vec3(0.05) * smoothstep(0.75, 0.9, d_spk); // light aggregate
+	float rough = 0.82;
+	vec3 tn = texture(normal_tex, xz * 1.3).xyz * 2.0 - 1.0;
+	vec3 wn = normalize(vec3(tn.x * 0.35, 1.0, tn.y * 0.35));
+
+	float deck = 1.0 - smoothstep(crossing_half - 0.02, crossing_half, abs_s);
+
+	// ---------- Road markings ----------
+	float paint = 0.0;
+	paint = max(paint, band(ax, road_half - 0.35, 0.075, 0.01));
+	float dash = step(fract(z / 9.0), 0.55);
+	paint = max(paint, band(x, 0.0, 0.075, 0.01) * dash);
+	// stop lines before the crossing, per lane (left-hand traffic)
+	paint = max(paint, band(z, 9.2, 0.22, 0.01) * step(x, -0.2) * step(-road_half + 0.4, x));
+	paint = max(paint, band(z, -9.2, 0.22, 0.01) * step(0.2, x) * step(x, road_half - 0.4));
+	// zebra pedestrian approach marks near the deck edge
+	float zebra = step(0.5, fract(x / 0.9)) * band(abs_s, crossing_half + 0.9, 0.35, 0.01);
+	paint = max(paint, zebra * 0.0);
+	paint *= smoothstep(0.2, 0.55, d_mid + 0.3 * d_fine);
+	paint *= 1.0 - deck;
+	col = mix(col, vec3(0.78, 0.78, 0.74), paint);
+	rough = mix(rough, 0.6, paint);
+
+	// ---------- Level-crossing deck ----------
+	if (deck > 0.0) {
+		vec3 dcol = vec3(0.11, 0.11, 0.115) * (0.8 + 0.4 * d_fine);
+		float seam_t = fract(t / 1.0);
+		float seam = 1.0 - smoothstep(0.0, 0.015, min(seam_t, 1.0 - seam_t));
+		dcol *= 1.0 - seam * 0.6;
+		// grooved rubber texture
+		dcol *= 0.9 + 0.1 * sin(s * 60.0);
+		// flangeway gaps on the inner side of every rail
+		float gap = 0.0;
+		for (int i = 0; i < 2; i++) {
+			float c = (i == 0) ? -track_c : track_c;
+			float r0 = c - gauge * 0.5;
+			float r1 = c + gauge * 0.5;
+			gap = max(gap, band(s, r0 + 0.065, 0.035, 0.005));
+			gap = max(gap, band(s, r1 - 0.065, 0.035, 0.005));
+		}
+		// panels between rails are concrete, outer panels rubber
+		float inner = 0.0;
+		inner = max(inner, band(s, -track_c, gauge * 0.5 - 0.1, 0.01));
+		inner = max(inner, band(s, track_c, gauge * 0.5 - 0.1, 0.01));
+		dcol = mix(dcol, vec3(0.2, 0.2, 0.2) * (0.8 + 0.4 * d_mid), inner * 0.7);
+		dcol = mix(dcol, vec3(0.005), gap);
+		col = mix(col, dcol, deck);
+		rough = mix(rough, 0.7, deck);
+	}
+
+	// ---------- Water, slush ----------
+	float edge = smoothstep(road_half - 1.3, road_half - 0.05, ax);
+	float rut = exp(-pow((ax - 1.15) / 0.32, 2.0)) + exp(-pow((ax - 2.85) / 0.32, 2.0));
+	float pn = texture(detail_tex, xz * 0.085 + vec2(3.1, 1.7)).r;
+	float pn2 = texture(detail_tex, xz * 0.4 + vec2(1.1, 5.7)).r;
+	float puddle_v = pn + edge * 0.28 + rut * 0.07 + (pn2 - 0.5) * 0.15 - deck * 0.25 + (puddle_amount - 0.5) * 0.2;
+	float puddle = smoothstep(0.6, 0.64, puddle_v);
+	float damp = smoothstep(0.35, 0.7, puddle_v);
+
+	float slush_n = texture(detail_tex, xz * 0.55 + vec2(7.0, 2.0)).r;
+	float slush_edge = smoothstep(0.62, 0.8, edge * 0.85 + slush_n * 0.45);
+	float lane_mid = 1.0 - smoothstep(0.15, 0.6, abs(ax - 2.0));
+	float slush_mid = smoothstep(0.72, 0.85, lane_mid * 0.5 + slush_n * 0.6) * 0.8;
+	float slush_center = smoothstep(0.7, 0.85, (1.0 - smoothstep(0.2, 0.6, ax)) * 0.45 + slush_n * 0.6) * 0.7;
+	float slush = max(max(slush_edge, slush_mid), slush_center) * (1.0 - puddle) * (1.0 - deck * 0.7);
+
+	col *= mix(1.0, 0.55, damp);
+	rough = mix(rough, 0.32, damp);
+
+	vec3 slush_col = vec3(0.5, 0.53, 0.58) * (0.65 + 0.45 * slush_n);
+	slush_col = mix(slush_col, vec3(0.82, 0.85, 0.9), smoothstep(0.85, 1.0, edge * slush_n * 1.6));
+	col = mix(col, slush_col, slush);
+	rough = mix(rough, 0.38, slush);
+	wn = normalize(mix(wn, vec3((slush_n - 0.5) * 0.4, 1.0, (pn2 - 0.5) * 0.4), slush));
+
+	// standing water: near-mirror with slow ripples + floating petals
+	vec2 rip_uv = xz * 0.9 + vec2(TIME * 0.013, TIME * 0.009);
+	vec3 rip = texture(normal_tex, rip_uv).xyz * 2.0 - 1.0;
+	vec3 rip2 = texture(normal_tex, xz * 2.1 - vec2(TIME * 0.02, -TIME * 0.011)).xyz * 2.0 - 1.0;
+	vec3 water_n = normalize(vec3((rip.x + rip2.x) * 0.025, 1.0, (rip.y + rip2.y) * 0.025));
+	col = mix(col, col * 0.25, puddle);
+	rough = mix(rough, 0.015, puddle);
+	wn = normalize(mix(wn, water_n, puddle));
+	float petal_n = texture(detail_tex, xz * 3.3 + vec2(9.0, 4.0)).r;
+	float petals = smoothstep(0.86, 0.9, petal_n) * smoothstep(0.3, 0.9, puddle + damp * 0.2) * step(0.5, texture(detail_tex, xz * 0.21).r);
+	col = mix(col, vec3(0.92, 0.62, 0.68), petals);
+	rough = mix(rough, 0.45, petals);
+
+	ALBEDO = col;
+	ROUGHNESS = rough;
+	METALLIC = 0.0;
+	SPECULAR = mix(0.5, 0.6, puddle);
+	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+}
