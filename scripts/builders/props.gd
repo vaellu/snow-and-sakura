@@ -146,17 +146,18 @@ static func vending_machine(parent: Node3D, xf: Transform3D, color_index: int, s
 	body.to_instance(n, Mats.surface("vertex_paint", {"snow_threshold": 0.7}), "Body")
 	var front := new_window_mb()
 	front.panel(Vector3(0, 0.915, 0.002), Vector3.RIGHT, Vector3.UP, 1.0, 1.83, Vector3.BACK, body_col)
-	var fm := front.to_instance(n, Mats.shader_mat("__vending%d" % (int(seed) % 4), VENDING, {"glow": 1.3, "seed": float(int(seed) % 4) * 3.7, "detail_tex": Mats.detail()}), "Front")
+	var fm := front.to_instance(n, Mats.shader_mat("__vending%d" % (int(seed) % 4), VENDING, {"glow": 0.9, "seed": float(int(seed) % 4) * 3.7, "detail_tex": Mats.detail()}), "Front")
 	# mesh UV is metres from bottom-left (0..1 x 0..1.83): matches the shader layout
 	fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var l := OmniLight3D.new()
 	l.light_color = Color(0.78, 0.88, 1.0)
-	l.light_energy = 0.8
+	l.light_energy = 0.55
 	l.omni_range = 4.0
 	l.omni_attenuation = 1.2
-	l.light_volumetric_fog_energy = 3.0
-	l.light_size = 0.6
-	l.position = Vector3(0, 1.3, 0.45)
+	l.light_volumetric_fog_energy = 1.1
+	l.light_size = 0.3
+	l.light_specular = 0.08
+	l.position = Vector3(0, 1.1, 0.95)
 	n.add_child(l)
 	var sb := StaticBody3D.new()
 	sb.set_meta("surface", "asphalt")

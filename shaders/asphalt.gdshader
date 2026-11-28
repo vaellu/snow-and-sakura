@@ -97,8 +97,8 @@ void fragment() {
 	float pn = texture(detail_tex, xz * 0.085 + vec2(3.1, 1.7)).r;
 	float pn2 = texture(detail_tex, xz * 0.4 + vec2(1.1, 5.7)).r;
 	float puddle_v = pn * 0.85 + edge * 0.34 + rut * 0.16 + (pn2 - 0.5) * 0.15 - deck * 0.25 + (puddle_amount - 0.5) * 0.2;
-	float puddle = smoothstep(0.66, 0.7, puddle_v);
-	float damp = smoothstep(0.35, 0.7, puddle_v);
+	float puddle = smoothstep(0.66, 0.71, puddle_v);
+	float damp = smoothstep(0.4, 0.75, puddle_v);
 
 	float slush_n = texture(detail_tex, xz * vec2(1.6, 0.7) + vec2(7.0, 2.0)).r;
 	float slush_edge = smoothstep(0.62, 0.8, edge * 0.85 + slush_n * 0.45);
@@ -108,7 +108,7 @@ void fragment() {
 	float slush = max(max(slush_edge, slush_mid * 0.35), slush_center * 0.35) * (1.0 - puddle) * (1.0 - deck * 0.7);
 
 	col *= mix(1.0, 0.55, damp);
-	rough = mix(rough, 0.32, damp);
+	rough = mix(rough, 0.42, damp);
 
 	vec3 slush_col = vec3(0.36, 0.38, 0.42) * (0.65 + 0.45 * slush_n);
 	slush_col = mix(slush_col, vec3(0.82, 0.85, 0.9), smoothstep(0.85, 1.0, edge * slush_n * 1.6));

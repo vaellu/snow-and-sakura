@@ -22,6 +22,7 @@ static func build(root: Node3D) -> Node3D:
 	_rails(rail)
 	_fences(rail)
 	_catenary(rail)
+	_signals(rail)
 	return rail
 
 ## Rail-frame x-range covered by the road (plus margin) at rail-frame z.
@@ -199,3 +200,40 @@ static func _catenary(rail: Node3D) -> void:
 	steel.to_instance(rail, Mats.surface("metal_galv", {"snow_threshold": 0.7}), "CatenaryMasts")
 	var wmi := wires.to_instance(rail, Mats.surface("metal_dark", {"snow_threshold": 0.85, "metallic": 0.9, "roughness": 0.35}), "CatenaryWires")
 	wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+## Three-aspect block signals guarding the crossing, one per running direction.
+static func _signals(rail: Node3D) -> void:
+	var post := MB.new()
+	var head := MB.new()
+	var lens_cols := [Color(1.0, 0.1, 0.05), Color(1.0, 0.65, 0.05), Color(0.1, 1.0, 0.55)]
+	var lit_index := 2
+	for cfg in [[-62.0, -1.9, -1.0], [62.0, 1.9, 1.0], [-150.0, -1.9, -1.0], [150.0, 1.9, 1.0]]:
+		var sx: float = cfg[0]
+		var zc: float = cfg[1]
+		var face: float = cfg[2]           # lenses face the approaching train (-x for +x trains)
+		var sz := zc + signf(zc) * 2.5
+		var base := Vector3(sx, 0.0, sz)
+		post.cylinder(Transform3D(Basis(), base), 0.09, 0.08, 4.6, 10)
+		post.box(Transform3D(Basis(), base + Vector3(0, 0.15, 0)), Vector3(0.5, 0.3, 0.5))
+		var hc := base + Vector3(0, 4.2, 0)
+		head.box(Transform3D(Basis(), hc), Vector3(0.28, 1.25, 0.5))
+		for k in 3:
+			var ly := hc.y + 0.38 - k * 0.38
+			var lp := Vector3(sx + face * 0.15, ly, sz)
+			var lens := MB.new()
+			lens.cylinder(Transform3D(Basis(Vector3.FORWARD, -face * PI * 0.5), lp), 0.1, 0.1, 0.02, 16)
+			var on: bool = (2 - k) == lit_index
+			var col: Color = lens_cols[2 - k]
+			var m := Mats.std_emissive("signal_%d_%s" % [k, str(on)], col if on else col * 0.12, 8.0 if on else 0.0)
+			lens.to_instance(rail, m, "SignalLens", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+			head.box(Transform3D(Basis(), Vector3(sx + face * 0.22, ly + 0.11, sz)), Vector3(0.16, 0.02, 0.26))
+			if on:
+				var ol := OmniLight3D.new()
+				ol.light_color = col
+				ol.light_energy = 1.2
+				ol.omni_range = 4.0
+				ol.light_volumetric_fog_energy = 3.0
+				ol.position = lp + Vector3(face * 0.3, 0, 0)
+				rail.add_child(ol)
+	post.to_instance(rail, Mats.surface("metal_galv", {"snow_threshold": 0.7}), "SignalPosts")
+	head.to_instance(rail, Mats.surface("metal_dark", {"snow_threshold": 0.7}), "SignalHeads")

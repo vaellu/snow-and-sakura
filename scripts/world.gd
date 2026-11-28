@@ -13,6 +13,8 @@ const StreetsBuilder := preload("res://scripts/builders/streets.gd")
 const CrossingScript := preload("res://scripts/actors/crossing.gd")
 const SakuraBuilder := preload("res://scripts/builders/sakura.gd")
 const Weather := preload("res://scripts/builders/weather.gd")
+const TrainScript := preload("res://scripts/actors/train.gd")
+const AmbienceScript := preload("res://scripts/audio/ambience.gd")
 const PlayerScript := preload("res://scripts/actors/player.gd")
 const HudScript := preload("res://scripts/ui/hud.gd")
 const VerifyScript := preload("res://scripts/verify.gd")
@@ -30,6 +32,8 @@ var izakaya: Dictionary
 var town: Node3D
 var sakura: RefCounted
 var weather: Dictionary
+var train: Node3D
+var ambience: Node
 
 static func has_flag(flag: String) -> bool:
 	return flag in OS.get_cmdline_args() or flag in OS.get_cmdline_user_args()
@@ -56,6 +60,12 @@ func _ready() -> void:
 		var canopy: Array[Vector3] = sakura.get("canopy_points") if sakura else ([] as Array[Vector3])
 		var steam: Array[Vector3] = izakaya.get("steam_points", [] as Array[Vector3])
 		weather = Weather.build(self, canopy, steam))
+	_timed("train", func() -> void:
+		train = Node3D.new()
+		train.set_script(TrainScript)
+		train.set("crossing", crossing)
+		add_child(train))
+	_timed("ambience", func() -> void: _ambience())
 	_timed("probes", func() -> void: _reflection_probes())
 	_apply_debug_flags()
 	_spawn_player()
@@ -101,6 +111,7 @@ func verify_shot_overrides(_shots: Array) -> Array:
 		{"name": "04_interior", "pos": iz * Vector3(3.9, 1.55, -1.2), "look": iz * Vector3(-0.8, 1.15, -4.6)},
 		{"name": "05_overview", "pos": Vector3(-30.0, 24.0, 44.0), "look": Vector3(2.0, 0.0, -4.0)},
 		{"name": "06_doorstep", "pos": iz * Vector3(-2.9, 1.6, 2.4), "look": Vector3(0.0, 1.5, 6.0)},
+		{"name": "07_train", "pos": Vector3(-5.4, 1.65, 13.5), "look": L.rail_to_world(14.0, -1.9, 2.4)},
 	]
 
 ## QC: walk the player from the alley straight through the izakaya doorway.
@@ -117,6 +128,21 @@ func verify_walk_test_result() -> bool:
 	player.set("auto_move", Vector3.ZERO)
 	print("[Verify] player ended at izakaya-local %s, surface=%s" % [str(local), player.get("surface")])
 	return local.z < -1.5 and absf(local.x + 2.97) < 0.6
+
+func _ambience() -> void:
+	ambience = Node.new()
+	ambience.set_script(AmbienceScript)
+	ambience.name = "Ambience"
+	add_child(ambience)
+	var vend: Array[Vector3] = []
+	for n in find_children("VendingMachine*", "Node3D", true, false):
+		vend.append((n as Node3D).global_position + Vector3(0, 1.0, 0))
+	ambience.call("setup", Izakaya.world_xform() * Vector3(0.5, 1.6, -4.0), vend)
+
+## Called by the verify harness as each QC camera is placed.
+func on_verify_shot(shot_name: String) -> void:
+	if shot_name.begins_with("07") and train:
+		train.call("force_pose", 30.0, 1)
 
 func _reflection_probes() -> void:
 	# street-level probes tuned for wet asphalt, shop glass and rails
@@ -140,6 +166,7 @@ func _spawn_player() -> void:
 	player = CharacterBody3D.new()
 	player.set_script(PlayerScript)
 	player.name = "Player"
+	player.add_to_group("player")
 	player.position = SPAWN
 	player.rotation.y = SPAWN_YAW
 	player.set("input_enabled", not verify_mode)

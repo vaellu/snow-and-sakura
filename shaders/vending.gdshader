@@ -21,8 +21,8 @@ void fragment() {
 
 	// header band
 	if (uv.y > 1.7 && uv.y < 1.8 && uv.x > 0.05 && uv.x < 0.95) {
-		emis = mix(vec3(1.0), body * 1.4 + 0.2, 0.5) * 1.2;
-		alb = vec3(0.9);
+		emis = mix(vec3(1.0), body * 1.4 + 0.2, 0.5) * 1.1;
+		alb = vec3(0.1);
 	}
 	// product window
 	if (uv.y > 0.98 && uv.y < 1.68 && uv.x > 0.05 && uv.x < 0.95) {
@@ -41,8 +41,8 @@ void fragment() {
 		col = mix(col, pc * 0.9 + 0.05, can);
 		vec3 btn = mix(vec3(0.1, 0.5, 1.0), vec3(1.0, 0.25, 0.1), step(0.75, hash21(vec2(colx, row) + s + 4.0)));
 		col = mix(col, btn * 1.5, button);
-		emis = col;
-		alb = col * 0.4;
+		emis = col * 0.85;
+		alb = col * 0.06;
 		rough = 0.05;
 	}
 	// control panel
@@ -59,8 +59,8 @@ void fragment() {
 		vec2 a = (uv - vec2(0.06, 0.42)) / vec2(0.52, 0.53);
 		vec3 g = mix(body, vec3(1.0), 0.35 + 0.3 * a.y);
 		float wave = step(abs(a.y - 0.4 - 0.1 * sin(a.x * 6.0 + s)), 0.06);
-		emis = mix(g, vec3(1.0), wave) * 0.55;
-		alb = g * 0.5;
+		emis = mix(g, vec3(1.0), wave) * 0.45;
+		alb = g * 0.1;
 	}
 	// dispenser
 	if (uv.y > 0.1 && uv.y < 0.33 && uv.x > 0.12 && uv.x < 0.88) {

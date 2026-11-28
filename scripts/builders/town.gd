@@ -404,7 +404,7 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 	shop_index += 1
 	_m("metal_dark").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.25, 0.0, -0.12), Vector3(w * 0.5 - 0.25, 0.12, 0.02))
 	if open and detailed:
-		var lc: Color = (WARM2 if rng.randf() < 0.6 else Color(0.95, 0.97, 1.0)) * rng.randf_range(0.7, 1.0)
+		var lc: Color = (WARM2 if rng.randf() < 0.6 else Color(0.95, 0.97, 1.0) * 0.55) * rng.randf_range(0.7, 1.0)
 		_window(Vector3(0, 1.4, -0.05), w - 0.6, 2.6, lc, 0.6)
 		# light spill
 		var ol := OmniLight3D.new()
