@@ -60,6 +60,9 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = 0.55;
 	SPECULAR = 0.3;
-	BACKLIGHT = petal_color * 0.45;
+	// thin petals glow pink when a streetlamp or lantern sits behind them
+	BACKLIGHT = mix(petal_color, vec3(1.0, 0.7, 0.8), 0.4) * 0.95;
+	RIM = 0.35;
+	RIM_TINT = 0.6;
 	AO = 0.85 + 0.15 * (1.0 - center);
 }

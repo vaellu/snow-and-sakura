@@ -9,6 +9,7 @@ const L := preload("res://scripts/proc/layout.gd")
 const Terrain := preload("res://scripts/builders/terrain.gd")
 const Props := preload("res://scripts/builders/props.gd")
 const STRIPES := preload("res://shaders/stripes.gdshader")
+const Lighting := preload("res://scripts/proc/lighting.gd")
 
 const POLE_H := 10.5
 
@@ -37,6 +38,7 @@ func build_streets(root_node: Node3D, town: Node3D) -> Node3D:
 	_hanami_lanterns()
 	_entrance_lanterns(town)
 	_vending()
+	_signs()
 	_commit()
 	return node
 
@@ -99,11 +101,11 @@ func _streetlight(base: Vector3, street_dir: Vector3, h: float) -> void:
 	hardware.box(Transform3D(head_b, end + Vector3(0, -0.02, 0) + street_dir * 0.2), Vector3(0.28, 0.1, 0.55))
 	lamps.box(Transform3D(head_b, end + Vector3(0, -0.08, 0) + street_dir * 0.2), Vector3(0.22, 0.02, 0.45))
 	var sl := SpotLight3D.new()
-	sl.light_color = Color(1.0, 0.72, 0.45)
-	sl.light_energy = 3.2
+	sl.light_color = Lighting.STREET_COLOR
+	sl.light_energy = Lighting.street_energy(h + 0.3)
 	sl.light_indirect_energy = 1.2
-	sl.light_volumetric_fog_energy = 2.2
-	sl.spot_range = h + 5.0
+	sl.light_volumetric_fog_energy = Lighting.STREET_FOG
+	sl.spot_range = (h + 0.3) * 1.75
 	sl.spot_angle = 58.0
 	sl.spot_angle_attenuation = 0.9
 	sl.light_size = 0.15
@@ -302,3 +304,32 @@ func _commit() -> void:
 	mmi.name = "StepBoltsMM"
 	mmi.multimesh = mm
 	node.add_child(mmi)
+
+## Road signs: 踏切あり (level crossing ahead) diamonds on the approaches and
+## inverted-triangle 止まれ (stop) at each stop line.
+func _signs() -> void:
+	var plates := MB.new()
+	for cfg in [[-1.0, 24.0, "diamond"], [1.0, -24.0, "diamond"], [-1.0, 9.6, "stop"], [1.0, -9.6, "stop"]]:
+		var sx: float = cfg[0]
+		var z: float = cfg[1]
+		var kind: String = cfg[2]
+		var x := sx * (L.ROAD_HALF + 0.45)
+		var y0 := Terrain.sidewalk_collision_height(x, z)
+		var base := Vector3(x, y0, z)
+		hardware.cylinder(Transform3D(Basis(), base), 0.035, 0.035, 2.7, 8)
+		var face := Vector3(0, 0, signf(z))    # face oncoming traffic
+		var b := Basis.looking_at(-face, Vector3.UP)
+		var c := base + Vector3(0, 2.35, 0) + face * 0.05
+		if kind == "diamond":
+			plates.box(Transform3D(b * Basis(Vector3.FORWARD, PI * 0.25), c), Vector3(0.5, 0.5, 0.02), Color(1.0, 0.78, 0.05))
+			Props.label(node, "踏切\nあり", Transform3D(b, c + face * 0.015), 0.11, Color(0.05, 0.05, 0.05), "gothic")
+		else:
+			var tri := MB.new()
+			var p0 := c + Vector3(0, -0.32, 0)
+			var right := b.x
+			tri.tri(p0, c + Vector3(0, 0.22, 0) + right * 0.32, c + Vector3(0, 0.22, 0) - right * 0.32, face, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Color(0.85, 0.08, 0.06))
+			tri.tri(p0 - face * 0.02, c + Vector3(0, 0.22, 0) - right * 0.32 - face * 0.02, c + Vector3(0, 0.22, 0) + right * 0.32 - face * 0.02, -face, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Color(0.5, 0.5, 0.5))
+			tri.to_instance(node, Mats.surface("vertex_paint", {"snow_amount": 0.0, "roughness": 0.4}), "StopSign")
+			Props.label(node, "止まれ", Transform3D(b, c + Vector3(0, 0.08, 0) + face * 0.015), 0.11, Color(1, 1, 1), "gothic")
+		Terrain.add_box_collider(pole_body, Transform3D(Basis(), base + Vector3(0, 1.2, 0)), Vector3(0.1, 2.4, 0.1))
+	plates.to_instance(node, Mats.surface("vertex_paint", {"snow_threshold": 0.7, "roughness": 0.35}), "SignPlates")

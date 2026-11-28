@@ -42,7 +42,7 @@ func _ready() -> void:
 	_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_prompt.position.y -= 140
 
-	_help = _label(root, "WASD 歩く  ·  Shift 走る  ·  E 戸を開ける  ·  Tab 写真モード  ·  F1 操作  ·  F11 全画面  ·  F12 撮影  ·  Esc マウス", 14, Color(0.85, 0.88, 1.0, 0.75))
+	_help = _label(root, "WASD 歩く  ·  Shift 走る  ·  E 戸を開ける  ·  Tab 写真モード  ·  F1 操作  ·  F11 全画面  ·  F12 撮影  ·  M 音  ·  Esc マウス", 14, Color(0.85, 0.88, 1.0, 0.75))
 	_help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_help.position.y -= 34
 
@@ -66,6 +66,19 @@ func _label(parent: Control, text: String, size: int, col: Color) -> Label:
 	parent.add_child(l)
 	return l
 
+var _mute_label: Label
+var _mute_t := 0.0
+
+## Small speaker indicator; visible while muted, flashes briefly on change.
+func set_muted(muted: bool) -> void:
+	if _mute_label == null:
+		_mute_label = _label(get_child(0) as Control, "", 14, Color(0.85, 0.88, 1.0, 0.8))
+		_mute_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		_mute_label.position += Vector2(-150, 14)
+	_mute_label.text = "♪ 消音 MUTED  [M]" if muted else "♪ 音 ON  [M]"
+	_mute_label.modulate.a = 1.0
+	_mute_t = 0.0 if muted else 2.5
+
 func set_photo_mode(active: bool) -> void:
 	_photo.visible = active
 	_dot.visible = not active
@@ -82,6 +95,9 @@ func _process(delta: float) -> void:
 	_sub.modulate.a = a
 	if _t > 14.0 and _help.modulate.a > 0.0 and not _help_pinned:
 		_help.modulate.a = maxf(_help.modulate.a - delta * 0.5, 0.0)
+	if _mute_label and _mute_t > 0.0:
+		_mute_t -= delta
+		_mute_label.modulate.a = clampf(_mute_t, 0.0, 1.0)
 	if player and player.has_method("get_prompt"):
 		_prompt.text = str(player.call("get_prompt"))
 

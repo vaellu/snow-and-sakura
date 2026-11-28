@@ -44,8 +44,7 @@ func build_trees(root: Node3D) -> Node3D:
 		var zs: float = sp[1]
 		var base := Vector3(xr, 0.0, zs * rng.randf_range(7.6, 8.0))
 		_tree(node, rx, base, Vector3(0, 0, -zs))
-	_ground_petal_multimesh(node)
-	print("[Sakura] %d trees, %d blossom cards, %d fallen petals" % [tree_count, _total_cards, ground_petals.size()])
+	print("[Sakura] %d trees, %d blossom cards" % [tree_count, _total_cards])
 	return node
 
 var _total_cards := 0
@@ -156,6 +155,7 @@ func _grow(frame: Transform3D, p: Vector3, dir: Vector3, length: float, radius: 
 			_cluster(pts[idx], 0.35 + 0.1 * depth, 2)
 	if depth >= MAX_DEPTH or end_r < 0.02:
 		_cluster(cur, 0.7, 9)
+		_twigs(cur, d)
 		return
 	var n_child := 3 if depth == 0 else (rng.randi_range(2, 3) if depth < 4 else 2)
 	var base_az := rng.randf() * TAU
@@ -204,3 +204,53 @@ func _ground_petal_multimesh(parent: Node3D) -> void:
 	mmi.material_override = Mats.shader_mat("__petal_ground", PETAL, {"flutter": 0.0, "wet": 0.6})
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mmi)
+
+## Fine twig sprays at the branch tips so the crown silhouette reads as
+## branches + blossom rather than floating clusters.
+func _twigs(tip: Vector3, d: Vector3) -> void:
+	for k in rng.randi_range(3, 5):
+		var dir := (d + Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(-0.3, 0.6), rng.randf_range(-0.8, 0.8))).normalized()
+		var l := rng.randf_range(0.3, 0.65)
+		var mid := tip + dir * l * 0.5 + Vector3(0, rng.randf_range(-0.05, 0.08), 0)
+		var end := tip + dir * l
+		bark.tube(PackedVector3Array([tip, mid, end]), PackedFloat32Array([0.014, 0.008, 0.003]), 3, Color.WHITE, false)
+
+## Drop fallen petals with physics raycasts so they rest exactly on whatever
+## is underneath: snow banks, wet asphalt and puddles, kerbs, pavers, ballast.
+func place_fallen_petals(space: PhysicsDirectSpaceState3D, parent: Node3D) -> int:
+	var xfs: Array[Transform3D] = []
+	var q := PhysicsRayQueryParameters3D.new()
+	q.collision_mask = 1 | 2
+	q.collide_with_areas = false
+	var samples: Array[Vector3] = []
+	for cw in canopy_points:
+		for i in 260:
+			var r := sqrt(rng.randf()) * 7.5
+			var a := rng.randf() * TAU
+			samples.append(cw + Vector3(cos(a) * r, 0, sin(a) * r))
+	# wind-blown drift across the crossing, gathering along kerbs and banks
+	for i in 900:
+		var x := rng.randf_range(-L.STREET_EDGE + 0.1, L.STREET_EDGE - 0.1)
+		if rng.randf() < 0.6:
+			x = signf(rng.randf() - 0.5) * rng.randf_range(2.6, 4.4)
+		samples.append(Vector3(x, 0, rng.randf_range(-22.0, 22.0)))
+	for sp in samples:
+		q.from = Vector3(sp.x, 14.0, sp.z)
+		q.to = Vector3(sp.x, -1.0, sp.z)
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			continue
+		var nrm: Vector3 = hit["normal"]
+		if nrm.y < 0.45:
+			continue
+		var pos: Vector3 = hit["position"]
+		if pos.y > 4.0:
+			continue
+		var zx := nrm.cross(Vector3.FORWARD if absf(nrm.z) < 0.9 else Vector3.RIGHT).normalized()
+		zx = zx.rotated(nrm, rng.randf() * TAU)
+		var yy := nrm.cross(zx).normalized()
+		var sc := rng.randf_range(0.022, 0.032)
+		xfs.append(Transform3D(Basis(zx * sc, yy * sc, nrm * sc), pos + nrm * 0.008))
+	ground_petals = xfs
+	_ground_petal_multimesh(parent)
+	return xfs.size()

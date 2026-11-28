@@ -10,6 +10,7 @@ const Mats := preload("res://scripts/proc/materials.gd")
 const L := preload("res://scripts/proc/layout.gd")
 const Terrain := preload("res://scripts/builders/terrain.gd")
 const Props := preload("res://scripts/builders/props.gd")
+const Lighting := preload("res://scripts/proc/lighting.gd")
 
 const ROOF_PITCH := 0.45   # rad (~26 deg)
 
@@ -37,6 +38,11 @@ var lantern_spots: Array[Dictionary] = []
 var shop_index := 0
 var building_count := 0
 var interior_lights := 0
+var rows: Array[Dictionary] = []
+var fence_runs := 0
+var gap_fills := 0
+var blocker_count := 0
+var gap_spots: Array[Dictionary] = []
 
 # per-building state
 var _b: Node3D
@@ -57,16 +63,21 @@ func _build_all() -> void:
 	_rail_rows()
 	_road_rows()
 	_back_rows()
+	_fence_rows()
+	_blockers()
 	_lattice_multimesh()
 	town.set_meta("lantern_spots", lantern_spots)
 	town.set_meta("footprints", footprints)
-	print("[Town] %d buildings, %d lattice slats" % [building_count, slat_xforms.size() + plaster_slat_xforms.size()])
+	town.set_meta("rows", rows)
+	town.set_meta("gap_spots", gap_spots)
+	print("[Town] %d buildings, %d lattice slats, %d kurobei runs, %d fenced service gaps, %d blocker walls" % [building_count, slat_xforms.size() + plaster_slat_xforms.size(), fence_runs, gap_fills, blocker_count])
 
 # ==========================================================================
 # Placement
 # ==========================================================================
-func _fits(xf: Transform3D, w: float, d: float) -> bool:
-	var fp := L.footprint(xf * Transform3D(Basis(), Vector3(0, 0, -d * 0.5)), w, d, 0.05)
+func _fits(xf: Transform3D, w: float, d: float, margin := 0.05) -> bool:
+	# negative margins let neighbouring lots sit flush (shared party walls)
+	var fp := L.footprint(xf * Transform3D(Basis(), Vector3(0, 0, -d * 0.5)), w, d, margin)
 	for p in fp:
 		if absf(p.x) < L.STREET_EDGE + 0.15:
 			return false
@@ -80,48 +91,189 @@ func _fits(xf: Transform3D, w: float, d: float) -> bool:
 	for other in reserved:
 		if L.rects_overlap(fp, other):
 			return false
-	footprints.append(fp)
+	footprints.append(L.footprint(xf * Transform3D(Basis(), Vector3(0, 0, -d * 0.5)), w, d, 0.0))
 	return true
 
+## Row frames: local +Z faces the street, local X runs along the facade line.
+func _rail_row_frame(zs: float) -> Transform3D:
+	return L.rail_xform() * Transform3D(Basis(Vector3.UP, PI if zs > 0.0 else 0.0), Vector3(0, 0, zs * L.ROW_NEAR))
+
+func _road_row_frame(sx: float) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, -sx * PI * 0.5), Vector3(sx * (L.STREET_EDGE + 0.2), 0, 0))
+
+## Place a continuous machinami along one facade line. Most lots are flush;
+## an occasional narrow service gap is left (and later fenced off).
+func _place_row(frame: Transform3D, shop_chance: float, wide: bool) -> void:
+	var u := -66.0
+	var covered: Array[Vector2] = []
+	while u < 66.0:
+		var shop := rng.randf() < shop_chance
+		var w: float
+		if wide:
+			w = rng.randf_range(6.5, 10.0) if shop else rng.randf_range(5.5, 7.5)
+		else:
+			w = rng.randf_range(5.2, 7.6) if not shop else rng.randf_range(6.5, 9.0)
+		var d := rng.randf_range(8.5, 10.5) if wide else rng.randf_range(8.0, 9.0)
+		var xf := frame * Transform3D(Basis(), Vector3(u + w * 0.5, 0, 0))
+		if _fits(xf, w, d, -0.03):
+			if shop:
+				_concrete(xf, w, d, rng.randi_range(2, 4) if wide else rng.randi_range(2, 3), true)
+			else:
+				_machiya(xf, w, d, true)
+			covered.append(Vector2(u, u + w))
+			var gap := 0.0 if rng.randf() < 0.8 else rng.randf_range(0.45, 0.75)
+			u += w + gap
+		else:
+			u += 0.25
+	rows.append({"frame": frame, "covered": covered})
+
 func _rail_rows() -> void:
-	var rx := L.rail_xform()
 	for zs: float in [-1.0, 1.0]:
-		for dir: float in [-1.0, 1.0]:
-			var x := 0.0
-			while absf(x) < 66.0:
-				var shop := rng.randf() < 0.35
-				var w := rng.randf_range(5.2, 7.6) if not shop else rng.randf_range(6.5, 9.0)
-				var d := rng.randf_range(8.0, 9.0)
-				var cx := x + dir * w * 0.5
-				var local := Transform3D(Basis(Vector3.UP, PI if zs > 0.0 else 0.0), Vector3(cx, 0, zs * L.ROW_NEAR))
-				var xf := rx * local
-				if _fits(xf, w, d):
-					if shop:
-						_concrete(xf, w, d, rng.randi_range(2, 3), true)
-					else:
-						_machiya(xf, w, d, true)
-					x += dir * (w + rng.randf_range(0.15, 0.9))
-				else:
-					x += dir * 0.5
+		_place_row(_rail_row_frame(zs), 0.35, false)
 
 func _road_rows() -> void:
 	for sx: float in [-1.0, 1.0]:
-		var z := -66.0
-		while z < 66.0:
-			var concrete := rng.randf() < 0.7
-			var w := rng.randf_range(6.5, 10.0) if concrete else rng.randf_range(5.5, 7.5)
-			var d := rng.randf_range(8.5, 10.5)
-			var cz := z + w * 0.5
-			var basis := Basis(Vector3.UP, -sx * PI * 0.5)
-			var xf := Transform3D(basis, Vector3(sx * (L.STREET_EDGE + 0.2), 0, cz))
-			if _fits(xf, w, d):
-				if concrete:
-					_concrete(xf, w, d, rng.randi_range(2, 4), true)
-				else:
-					_machiya(xf, w, d, true)
-				z += w + rng.randf_range(0.2, 1.0)
-			else:
-				z += 0.5
+		_place_row(_road_row_frame(sx), 0.7, true)
+
+## Is this world point in the (non-walkable) building zone and not already
+## occupied by a building?
+func _in_building_zone(w: Vector3) -> bool:
+	return absf(w.x) > L.STREET_EDGE + 0.05 and absf(L.rail_s(w)) > L.ALLEY_Z + L.ALLEY_HALF + 0.35 and maxf(absf(w.x), absf(w.z)) < 64.5
+
+func _free_building_zone(w: Vector3) -> bool:
+	if not _in_building_zone(w):
+		return false
+	var p := Vector2(w.x, w.z)
+	for fp in footprints:
+		if Geometry2D.is_point_in_polygon(p, fp):
+			return false
+	for fp in reserved:
+		if Geometry2D.is_point_in_polygon(p, fp):
+			return false
+	return true
+
+## Fill every uncovered stretch of every facade line with kurobei fencing:
+## recessed in narrow service gaps (with clutter in front), flush in wider
+## corner wedges, so nobody can squeeze behind the houses.
+func _fence_rows() -> void:
+	var boards := MB.new()
+	var caps := MB.new()
+	var base := MB.new()
+	var clutter := MB.new()
+	var body := StaticBody3D.new()
+	body.name = "KurobeiColliders"
+	body.set_meta("surface", "snow")
+	town.add_child(body)
+	for row: Dictionary in rows:
+		var frame: Transform3D = row["frame"]
+		var covered: Array[Vector2] = row["covered"]
+		var sorted: Array[Vector2] = covered.duplicate()
+		sorted.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+		var gaps: Array[Vector2] = []
+		var cur := -64.5
+		for c: Vector2 in sorted:
+			if c.x > cur + 0.02:
+				gaps.append(Vector2(cur, c.x))
+			cur = maxf(cur, c.y)
+		if cur < 64.5:
+			gaps.append(Vector2(cur, 64.5))
+		for g in gaps:
+			var narrow := g.y - g.x < 0.85
+			var v := -0.32 if narrow else -0.08
+			var run_start := INF
+			var t := g.x - 0.05
+			while t <= g.y + 0.06:
+				var wp := frame * Vector3(t, 0, v)
+				var ok := _in_building_zone(wp) if narrow else _free_building_zone(wp)
+				var last := t + 0.1 > g.y + 0.06
+				if ok and run_start == INF:
+					run_start = t
+				if (not ok or last) and run_start != INF:
+					var run_end := t if not ok else g.y + 0.05
+					if run_end - run_start > 0.12:
+						_kurobei(frame, run_start, run_end, v, boards, caps, base, body)
+						if narrow:
+							_gap_clutter(frame, (run_start + run_end) * 0.5, clutter)
+							gap_fills += 1
+							gap_spots.append({"pos": frame * Vector3((run_start + run_end) * 0.5, 0, 0), "normal": frame.basis.z})
+						else:
+							fence_runs += 1
+					run_start = INF
+				t += 0.1
+	boards.to_instance(town, Mats.surface("wood_siding", {"albedo": Color(0.06, 0.055, 0.05), "albedo_b": Color(0.03, 0.03, 0.03), "pattern": 1, "pattern_size": 0.18}), "KurobeiBoards")
+	caps.to_instance(town, Mats.surface("roof_kawara"), "KurobeiCaps")
+	base.to_instance(town, Mats.surface("concrete"), "KurobeiBase")
+	clutter.to_instance(town, Mats.surface("vertex_paint", {"snow_threshold": 0.6}), "GapClutter")
+
+func _kurobei(frame: Transform3D, a: float, b: float, v: float, boards: MB, caps: MB, base: MB, body: StaticBody3D) -> void:
+	var h := 2.1
+	var flen := b - a
+	var c := (a + b) * 0.5
+	var xf := frame * Transform3D(Basis(), Vector3(c, 0, v))
+	base.box(xf * Transform3D(Basis(), Vector3(0, 0.12, 0)), Vector3(flen, 0.24, 0.22))
+	boards.box(xf * Transform3D(Basis(), Vector3(0, 0.24 + (h - 0.24) * 0.5, 0)), Vector3(flen, h - 0.24, 0.07))
+	# battens + posts
+	var px := -flen * 0.5
+	while px <= flen * 0.5 + 0.01:
+		boards.box(xf * Transform3D(Basis(), Vector3(px, h * 0.5 + 0.1, 0.05)), Vector3(0.09, h - 0.1, 0.06))
+		px += 1.8 if flen > 1.8 else flen
+	boards.box(xf * Transform3D(Basis(), Vector3(0, h - 0.25, 0.05)), Vector3(flen, 0.05, 0.04))
+	# miniature kawara coping
+	caps.box(xf * Transform3D(Basis(), Vector3(0, h + 0.05, 0)), Vector3(flen + 0.1, 0.1, 0.42))
+	caps.box(xf * Transform3D(Basis(), Vector3(0, h + 0.14, 0)), Vector3(flen + 0.1, 0.08, 0.12))
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(flen + 0.05, h + 0.2, 0.3)
+	cs.shape = bs
+	cs.transform = xf * Transform3D(Basis(), Vector3(0, (h + 0.2) * 0.5, 0))
+	body.add_child(cs)
+
+func _gap_clutter(frame: Transform3D, u: float, mb: MB) -> void:
+	var xf := frame * Transform3D(Basis(), Vector3(u, 0, -0.05))
+	var r := rng.randf()
+	if r < 0.4:
+		var cols := [Color(0.85, 0.65, 0.1), Color(0.75, 0.12, 0.08), Color(0.15, 0.3, 0.6)]
+		var col: Color = cols[rng.randi() % cols.size()]
+		for k in rng.randi_range(2, 3):
+			mb.box(xf * Transform3D(Basis(Vector3.UP, rng.randf_range(-0.1, 0.1)), Vector3(0, 0.15 + k * 0.3, 0.0)), Vector3(0.42, 0.29, 0.32), col)
+	elif r < 0.75:
+		Props.ac_unit(mb, xf * Transform3D(Basis(), Vector3(0, 0.05, 0.12)))
+	else:
+		for k in 2:
+			mb.cylinder(xf * Transform3D(Basis(), Vector3(-0.13 + k * 0.26, 0, 0)), 0.12, 0.12, 1.1, 12, Color(0.6, 0.6, 0.58))
+			mb.cylinder(xf * Transform3D(Basis(), Vector3(-0.13 + k * 0.26, 1.1, 0)), 0.08, 0.03, 0.12, 8, Color(0.3, 0.3, 0.3))
+
+## Invisible backstop walls just behind every facade line, so even an
+## unforeseen crack can never be used to slip behind the houses.
+func _blockers() -> void:
+	var body := StaticBody3D.new()
+	body.name = "FacadeBlockers"
+	town.add_child(body)
+	var inv := L.rail_xform().affine_inverse()
+	for row: Dictionary in rows:
+		var frame: Transform3D = row["frame"]
+		var t := -64.5
+		var run_start := INF
+		while t <= 64.6:
+			var wp := frame * Vector3(t, 0, -0.7)
+			var lp := inv * wp
+			var ok := absf(wp.x) > L.STREET_EDGE + 0.25 and absf(L.rail_s(wp)) > L.ALLEY_Z + L.ALLEY_HALF + 0.3 and maxf(absf(wp.x), absf(wp.z)) < 64.5
+			if lp.z < -L.ROW_NEAR + 1.0 and lp.z > -L.ROW_NEAR - 9.0 and lp.x > 3.6 and lp.x < 14.2:
+				ok = false     # the izakaya provides its own walls and entrance
+			if ok and run_start == INF:
+				run_start = t
+			if (not ok or t + 0.2 > 64.6) and run_start != INF:
+				var blen := t - run_start
+				if blen > 0.2:
+					var cs := CollisionShape3D.new()
+					var bs := BoxShape3D.new()
+					bs.size = Vector3(blen, 6.0, 0.4)
+					cs.shape = bs
+					cs.transform = frame * Transform3D(Basis(), Vector3(run_start + blen * 0.5, 3.0, -0.7))
+					body.add_child(cs)
+					blocker_count += 1
+				run_start = INF
+			t += 0.2
 
 func _back_rows() -> void:
 	var rx := L.rail_xform()
@@ -138,7 +290,7 @@ func _back_rows() -> void:
 					_concrete(xf, w, d, rng.randi_range(3, 5), false)
 				else:
 					_machiya(xf, w, d, false)
-				x += w + rng.randf_range(0.3, 1.5)
+				x += w + rng.randf_range(0.0, 0.3)
 			else:
 				x += 1.0
 	# behind the main-road rows
@@ -150,7 +302,7 @@ func _back_rows() -> void:
 			var xf := Transform3D(Basis(Vector3.UP, -sx * PI * 0.5), Vector3(sx * 18.5, 0, z + w * 0.5))
 			if _fits(xf, w, d):
 				_concrete(xf, w, d, rng.randi_range(3, 6), false)
-				z += w + rng.randf_range(0.3, 1.5)
+				z += w + rng.randf_range(0.0, 0.3)
 			else:
 				z += 1.0
 
@@ -295,6 +447,16 @@ func _machiya(xf: Transform3D, w: float, d: float, detailed: bool) -> void:
 			_window(Vector3((sp.x + sp.y) * 0.5, 1.22, -0.08), sp.y - sp.x, 1.85, Color.BLACK, 0.05)
 		else:
 			_window(Vector3((sp.x + sp.y) * 0.5, 1.22, -0.08), sp.y - sp.x, 1.85, lit, 0.3)
+			# warm glow through the shoji onto the street
+			var spill := OmniLight3D.new()
+			spill.light_color = Lighting.INTERIOR_COLOR
+			spill.light_energy = Lighting.SHOJI_SPILL_ENERGY * clampf(lit.get_luminance() * 1.6, 0.4, 1.0)
+			spill.omni_range = 3.6
+			spill.omni_attenuation = 1.4
+			spill.light_volumetric_fog_energy = 0.8
+			spill.light_specular = 0.3
+			spill.position = Vector3((sp.x + sp.y) * 0.5, 1.2, 0.7)
+			_b.add_child(spill)
 		# vertical kōshi slats (instanced)
 		var sx := sp.x + 0.03
 		while sx < sp.y - 0.02:
@@ -409,7 +571,7 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 		# light spill
 		var ol := OmniLight3D.new()
 		ol.light_color = lc
-		ol.light_energy = 0.7
+		ol.light_energy = Lighting.SHOP_SPILL_ENERGY
 		ol.omni_range = 5.5
 		ol.omni_attenuation = 1.5
 		ol.light_volumetric_fog_energy = 1.2
@@ -497,35 +659,100 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 
 # ==========================================================================
 ## Small street-level details: meters, pipes, plants, bicycles.
+## Height of the walkable surface under a building-local point, so street
+## clutter stands on the kerb / sidewalk / pavers instead of sinking into it.
+func _ground_local(lp: Vector3) -> float:
+	var wp := _b.transform * Vector3(lp.x, 0, lp.z)
+	if absf(wp.x) < L.STREET_EDGE + 0.25:
+		return Terrain.sidewalk_collision_height(wp.x, wp.z)
+	var s_abs := absf(L.rail_s(wp))
+	if s_abs > L.ALLEY_Z - L.ALLEY_HALF and s_abs < L.ROW_NEAR + 0.2:
+		return 0.035 if s_abs < L.ALLEY_Z + L.ALLEY_HALF else 0.05
+	return 0.0
+
+## Street-level clutter flush against the facade: downpipes, meters, potted
+## winter shrubs, bonsai shelves, straw-wrapped shrubs, covered bicycles.
 func _details(w: float, d: float, h: float) -> void:
-	# drain pipe
 	var px := (w * 0.5 - 0.15) * (1.0 if rng.randf() < 0.5 else -1.0)
 	_m("metal_galv").cylinder(Transform3D(Basis(), Vector3(px, 0.0, 0.12)), 0.045, 0.045, h - 0.2, 8, Color.WHITE, true, false)
-	# electricity meter + gas meter
+	_m("metal_galv").box(Transform3D(Basis(), Vector3(px, 0.08, 0.2)), Vector3(0.1, 0.06, 0.2))
+	# electricity meter + gas meter with piping
 	_m("@vertex_paint|0.6").box(Transform3D(Basis(), Vector3(-px * 0.85, 1.6, 0.04)), Vector3(0.22, 0.32, 0.12), Color(0.85, 0.85, 0.82))
-	# potted plants
-	if rng.randf() < 0.6:
-		var n := rng.randi_range(1, 3)
+	_m("@vertex_paint|0.6").box(Transform3D(Basis(), Vector3(-px * 0.85, 0.75, 0.06)), Vector3(0.24, 0.3, 0.16), Color(0.75, 0.75, 0.7))
+	_m("metal_galv").cylinder(Transform3D(Basis(), Vector3(-px * 0.85 + 0.08, 0.0, 0.08)), 0.015, 0.015, 0.6, 6)
+	var r := rng.randf()
+	if r < 0.35:
+		var n := rng.randi_range(2, 3)
 		for i in n:
-			Props.potted_plant(_m("@vertex_paint|0.5"), _m("@vertex_paint|0.35"), Vector3(rng.randf_range(-w * 0.45, w * 0.45), 0.0, 0.35), rng)
-	# bicycle silhouette (two wheels + frame)
-	if rng.randf() < 0.25:
-		var bx := rng.randf_range(-w * 0.35, w * 0.35)
-		var bike := _m("metal_dark")
-		for wx: float in [-0.5, 0.5]:
-			var ring := PackedVector3Array()
-			var rr := PackedFloat32Array()
-			for k in 17:
-				var a := TAU * k / 16.0
-				ring.append(Vector3(bx + wx + cos(a) * 0.33, 0.34 + sin(a) * 0.33, 0.55))
-				rr.append(0.018)
-			bike.tube(ring, rr, 4)
-		bike.cylinder_between(Vector3(bx - 0.5, 0.34, 0.55), Vector3(bx, 0.6, 0.55), 0.02, 0.02, 4)
-		bike.cylinder_between(Vector3(bx, 0.6, 0.55), Vector3(bx + 0.5, 0.34, 0.55), 0.02, 0.02, 4)
-		bike.cylinder_between(Vector3(bx, 0.6, 0.55), Vector3(bx + 0.35, 0.95, 0.55), 0.02, 0.02, 4)
-		bike.cylinder_between(Vector3(bx - 0.1, 0.6, 0.55), Vector3(bx - 0.15, 0.9, 0.55), 0.02, 0.02, 4)
-		bike.box(Transform3D(Basis(), Vector3(bx - 0.15, 0.92, 0.55)), Vector3(0.22, 0.05, 0.1))
-		bike.box(Transform3D(Basis(), Vector3(bx + 0.42, 0.85, 0.55)), Vector3(0.3, 0.2, 0.25))
+			var lp := Vector3(rng.randf_range(-w * 0.45, w * 0.45), 0.0, 0.32)
+			lp.y = _ground_local(lp)
+			Props.potted_plant(_m("@vertex_paint|0.5"), _m("@vertex_paint|0.35"), lp, rng)
+	elif r < 0.55:
+		_bonsai_shelf(Vector3(rng.randf_range(-w * 0.3, w * 0.3), 0, 0.3))
+	elif r < 0.7:
+		_straw_shrub(Vector3(rng.randf_range(-w * 0.4, w * 0.4), 0, 0.45))
+	if rng.randf() < 0.35:
+		_bicycle(Vector3(rng.randf_range(-w * 0.35, w * 0.35), 0, 0.55), rng.randf() < 0.55)
+
+func _bicycle(lp: Vector3, covered: bool) -> void:
+	lp.y = _ground_local(lp)
+	var bx := lp.x
+	var y0 := lp.y
+	var z := lp.z
+	var bike := _m("metal_dark")
+	for wx: float in [-0.5, 0.5]:
+		var ring := PackedVector3Array()
+		var rr := PackedFloat32Array()
+		for k in 17:
+			var a := TAU * k / 16.0
+			ring.append(Vector3(bx + wx + cos(a) * 0.33, y0 + 0.34 + sin(a) * 0.33, z))
+			rr.append(0.018)
+		bike.tube(ring, rr, 4)
+	if covered:
+		# fitted rain/snow cover: draped body + rounded top
+		var cc: Color = [Color(0.15, 0.22, 0.4), Color(0.25, 0.27, 0.3), Color(0.35, 0.12, 0.1)][rng.randi() % 3]
+		var cov := _m("@vertex_paint|0.45")
+		cov.box(Transform3D(Basis(), Vector3(bx, y0 + 0.62, z)), Vector3(1.55, 0.6, 0.42), cc)
+		cov.cylinder(Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(bx - 0.78, y0 + 0.92, z)), 0.21, 0.21, 1.56, 12, cc, true, true)
+		cov.box(Transform3D(Basis(), Vector3(bx + 0.42, y0 + 1.08, z)), Vector3(0.55, 0.2, 0.5), cc * 0.9)
+	else:
+		bike.cylinder_between(Vector3(bx - 0.5, y0 + 0.34, z), Vector3(bx, y0 + 0.6, z), 0.02, 0.02, 4)
+		bike.cylinder_between(Vector3(bx, y0 + 0.6, z), Vector3(bx + 0.5, y0 + 0.34, z), 0.02, 0.02, 4)
+		bike.cylinder_between(Vector3(bx, y0 + 0.6, z), Vector3(bx + 0.35, y0 + 0.95, z), 0.02, 0.02, 4)
+		bike.cylinder_between(Vector3(bx - 0.1, y0 + 0.6, z), Vector3(bx - 0.15, y0 + 0.9, z), 0.02, 0.02, 4)
+		bike.box(Transform3D(Basis(), Vector3(bx - 0.15, y0 + 0.92, z)), Vector3(0.22, 0.05, 0.1))
+		bike.box(Transform3D(Basis(), Vector3(bx + 0.42, y0 + 0.85, z)), Vector3(0.3, 0.2, 0.25))
+
+func _bonsai_shelf(lp: Vector3) -> void:
+	lp.y = _ground_local(lp)
+	var wood := _m("wood_dark")
+	wood.box(Transform3D(Basis(), lp + Vector3(0, 0.55, 0)), Vector3(1.3, 0.05, 0.32))
+	for lx: float in [-0.55, 0.55]:
+		wood.box(Transform3D(Basis(), lp + Vector3(lx, 0.27, 0)), Vector3(0.06, 0.55, 0.28))
+	var pots := _m("@vertex_paint|0.5")
+	var leaves := _m("@vertex_paint|0.3")
+	var bark := _m("bark")
+	for k in 3:
+		var c := lp + Vector3(-0.4 + k * 0.4, 0.58, 0)
+		pots.box(Transform3D(Basis(), c + Vector3(0, 0.04, 0)), Vector3(0.26, 0.08, 0.18), Color(0.3, 0.17, 0.12))
+		var tp := PackedVector3Array([c + Vector3(0, 0.08, 0), c + Vector3(0.04, 0.17, 0.02), c + Vector3(-0.03, 0.26, -0.01), c + Vector3(0.05, 0.34, 0.0)])
+		bark.tube(tp, PackedFloat32Array([0.025, 0.02, 0.015, 0.01]), 5)
+		for pad in 3:
+			var pc := c + Vector3(rng.randf_range(-0.1, 0.1), 0.24 + pad * 0.06, rng.randf_range(-0.05, 0.05))
+			var prof := PackedVector2Array()
+			for i in 7:
+				var t := float(i) / 6.0
+				prof.append(Vector2(sin(t * PI) * 0.08, -cos(t * PI) * 0.03))
+			leaves.lathe(Transform3D(Basis(), pc), prof, 9, Color(0.12, 0.25, 0.12))
+
+func _straw_shrub(lp: Vector3) -> void:
+	# fuyugakoi: shrub wrapped in a straw cone for winter, tied with rope bands
+	lp.y = _ground_local(lp)
+	var straw := _m("@vertex_paint|0.4")
+	var prof := PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.32, 0.0), Vector2(0.34, 0.15), Vector2(0.26, 0.6), Vector2(0.12, 1.0), Vector2(0.03, 1.25), Vector2(0.0, 1.3)])
+	straw.lathe(Transform3D(Basis(), lp), prof, 14, Color(0.62, 0.5, 0.28))
+	for by: float in [0.3, 0.65]:
+		straw.cylinder(Transform3D(Basis(), lp + Vector3(0, by, 0)), 0.33 - by * 0.2, 0.32 - by * 0.2, 0.04, 14, Color(0.2, 0.15, 0.1), false, false)
 
 # ==========================================================================
 func _lattice_multimesh() -> void:

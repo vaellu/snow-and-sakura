@@ -1,8 +1,12 @@
-// Master PBR surface for architecture & props.
-// * Object-space triplanar detail + normal maps (no UV authoring needed)
-// * Procedural patterns (wood boards, siding, kawara roof tiles, pavers, ...)
-// * World-space dual-layer snow: crisp white on up-facing surfaces
-//   (dot(N, UP)), dark & wet undersides and splash zones.
+// Master PBR surface for architecture, pavements & props.
+// * Object-space triplanar detail + macro/micro normal maps (no UV authoring)
+// * Procedural patterns (wood boards with directional grain, clapboard,
+//   kawara tiles, slabs, ishidatami pavers, ribbed metal, gravel)
+// * Hairline cracks, aggregate grain, tenji tactile paving
+// * World-space dual-layer snow: dot(N, UP) x multi-octave organic coverage
+//   mask, soft-feathered into a translucent slush film and a wet, glossy rim
+//   (roughness ~0.18), thick granular snow (roughness ~0.85, sparkle, SSS)
+//   that piles up along kerbs and walls; damp baseboards and wet undersides.
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 
@@ -15,11 +19,24 @@ uniform float pattern_size = 0.2;
 uniform float tex_scale = 0.5;
 uniform sampler2D detail_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D micro_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D micro_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D crack_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float normal_strength = 0.5;
+uniform float micro_normal_strength = 0.25;
+uniform float micro_scale = 6.0;
 uniform float detail_contrast : hint_range(0.0, 1.0) = 0.6;
+uniform float grain_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float crack_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float snow_amount : hint_range(0.0, 1.0) = 1.0;
 uniform float snow_threshold = 0.55;
 uniform float snow_patchiness : hint_range(0.0, 1.0) = 0.0;
+// edge accumulation: 0 none, 1 = distance |world x| (main-road sidewalks),
+// 2 = distance |rail s| (alleys parallel to the tracks)
+uniform int snow_edge_mode = 0;
+uniform vec2 snow_edges = vec2(4.15, 6.4);
+uniform vec2 track_n2 = vec2(-0.2588, 0.9659);
+uniform float tenji = 0.0;
 uniform float wetness : hint_range(0.0, 1.0) = 0.4;
 uniform float grime : hint_range(0.0, 1.0) = 0.3;
 uniform vec3 emission_color : source_color = vec3(0.0);
@@ -33,17 +50,18 @@ varying vec3 v_onrm;
 
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 float hash21(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float hash31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 
-vec3 tri_w(vec3 n) { vec3 w = pow(abs(n), vec3(4.0)); return w / (w.x + w.y + w.z + 1e-5); }
+vec3 tri_w(vec3 n) { vec3 w = n * n; w *= w; return w / (w.x + w.y + w.z + 1e-5); }
 
-float tri_detail(vec3 p, vec3 w) {
-	return texture(detail_tex, p.zy).r * w.x + texture(detail_tex, p.xz).r * w.y + texture(detail_tex, p.xy).r * w.z;
+float tri_sample(sampler2D t, vec3 p, vec3 w) {
+	return texture(t, p.zy).r * w.x + texture(t, p.xz).r * w.y + texture(t, p.xy).r * w.z;
 }
 
-vec3 tri_normal(vec3 p, vec3 n, vec3 w, float s) {
-	vec3 tx = texture(normal_tex, p.zy).xyz * 2.0 - 1.0;
-	vec3 ty = texture(normal_tex, p.xz).xyz * 2.0 - 1.0;
-	vec3 tz = texture(normal_tex, p.xy).xyz * 2.0 - 1.0;
+vec3 tri_normal(sampler2D t, vec3 p, vec3 n, vec3 w, float s) {
+	vec3 tx = texture(t, p.zy).xyz * 2.0 - 1.0;
+	vec3 ty = texture(t, p.xz).xyz * 2.0 - 1.0;
+	vec3 tz = texture(t, p.xy).xyz * 2.0 - 1.0;
 	vec3 nx = vec3(n.x, n.y + tx.y * s, n.z + tx.x * s);
 	vec3 ny = vec3(n.x + ty.x * s, n.y, n.z + ty.y * s);
 	vec3 nz = vec3(n.x + tz.x * s, n.y + tz.y * s, n.z);
@@ -61,7 +79,7 @@ void fragment() {
 	vec3 n = normalize(v_onrm + vec3(0.0, 1e-5, 0.0));
 	vec3 w = tri_w(n);
 	vec3 p = v_opos * tex_scale;
-	float d = tri_detail(p, w);
+	float d = tri_sample(detail_tex, p, w);
 	float lo = 0.5 - detail_contrast * 0.5;
 	float hi = 0.5 + detail_contrast * 0.5 + 0.001;
 	vec3 base = mix(albedo_b, albedo, smoothstep(lo, hi, d));
@@ -69,49 +87,58 @@ void fragment() {
 	float ao = 1.0;
 	float snow_bias = 0.0;
 	float porosity = 1.0;
-	vec3 onrm = tri_normal(p, n, w, normal_strength);
+	vec3 onrm = tri_normal(normal_tex, p, n, w, normal_strength);
+	// micro relief (stucco, concrete pores, tile glaze ripple)
+	onrm = tri_normal(micro_normal_tex, v_opos * micro_scale, onrm, w, micro_normal_strength);
 
-	// horizontal coordinate along a vertical face
 	float hcoord = abs(n.x) > abs(n.z) ? v_opos.z : v_opos.x;
+	vec3 haxis = abs(n.x) > abs(n.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
 	bool vertical_face = abs(n.y) < 0.5;
 
 	if (pattern == 1) {
-		// vertical wooden boards (itabari)
+		// vertical boards with directional grain (normal follows the grain)
 		float c = vertical_face ? hcoord : v_opos.x;
 		float id = floor(c / pattern_size);
 		float f = fract(c / pattern_size);
-		float grain = texture(detail_tex, vec2(c * 2.5 + hash11(id) * 17.0, v_opos.y * 0.12 + v_opos.z * 0.12)).r;
-		float rings = texture(detail_tex, vec2(c * 9.0 + id * 3.1, v_opos.y * 0.6)).r;
+		vec2 guv = vec2(c * 2.5 + hash11(id) * 17.0, v_opos.y * 0.12 + v_opos.z * 0.12);
+		float grain = texture(detail_tex, guv).r;
+		float grain_dx = texture(detail_tex, guv + vec2(0.004, 0.0)).r - grain;
+		float rings = texture(micro_tex, vec2(c * 3.0 + id * 3.1, v_opos.y * 0.05)).r;
 		base = mix(albedo_b, albedo, grain) * (0.8 + 0.4 * hash11(id + 0.5));
-		base *= 0.85 + 0.3 * rings;
+		base *= 0.82 + 0.36 * rings;
 		float gap = smoothstep(0.0, 0.05, f) * smoothstep(1.0, 0.95, f);
 		ao *= mix(0.35, 1.0, gap);
-		onrm.x += (f - 0.5) * 0.08 * float(vertical_face);
+		if (vertical_face) {
+			onrm += haxis * ((f - 0.5) * 0.08 + grain_dx * 18.0);
+			onrm = normalize(onrm);
+		}
 	} else if (pattern == 2) {
-		// horizontal clapboard siding (shitami-bari)
 		float f = fract(v_opos.y / pattern_size);
 		float id = floor(v_opos.y / pattern_size);
 		float grain = texture(detail_tex, vec2(hcoord * 0.15, v_opos.y * 3.0 + id)).r;
 		base = mix(albedo_b, albedo, grain) * (0.85 + 0.3 * hash11(id));
 		ao *= 0.55 + 0.45 * smoothstep(0.0, 0.22, f);
-		snow_bias += (1.0 - smoothstep(0.85, 1.0, f)) * 0.0;
+		onrm.y -= (1.0 - smoothstep(0.0, 0.2, f)) * 0.4 * float(vertical_face);
+		onrm = normalize(onrm);
 	} else if (pattern == 3) {
-		// kawara roof tiles: barrel ribs running down the slope (local Z)
+		// kawara: barrel ribs down the slope, overlapping courses, glaze variation
 		float rib = v_opos.x / pattern_size;
 		float f = fract(rib);
 		float prof = sin(f * 6.28318);
-		float course = fract(abs(v_opos.z) / (pattern_size * 0.9));
-		float tid = hash21(vec2(floor(rib), floor(abs(v_opos.z) / (pattern_size * 0.9))));
-		base = mix(albedo_b, albedo, 0.5 + 0.5 * prof) * (0.85 + 0.3 * tid);
-		ao *= (0.65 + 0.35 * (0.5 + 0.5 * prof)) * (0.6 + 0.4 * smoothstep(0.0, 0.18, course));
+		float course_len = pattern_size * 0.9;
+		float course = fract(abs(v_opos.z) / course_len);
+		float tid = hash21(vec2(floor(rib), floor(abs(v_opos.z) / course_len)));
+		base = mix(albedo_b, albedo, 0.5 + 0.5 * prof) * (0.82 + 0.36 * tid);
+		ao *= (0.62 + 0.38 * (0.5 + 0.5 * prof)) * (0.55 + 0.45 * smoothstep(0.0, 0.18, course));
+		rough = mix(rough, rough * 0.7, tid);
 		if (n.y > 0.2) {
 			onrm.x += cos(f * 6.28318) * 0.55;
+			onrm.z += (1.0 - smoothstep(0.0, 0.12, course)) * 0.5 * sign(v_opos.z);
 			onrm = normalize(onrm);
 		}
 		snow_bias -= prof * 0.12;
 		porosity = 0.4;
 	} else if (pattern == 4) {
-		// square tiles / sidewalk slabs
 		vec2 c = (vertical_face ? vec2(hcoord, v_opos.y) : v_opos.xz) / pattern_size;
 		vec2 f = fract(c);
 		vec2 id = floor(c);
@@ -119,8 +146,8 @@ void fragment() {
 		base *= 0.85 + 0.3 * hash21(id);
 		ao *= mix(0.45, 1.0, smoothstep(0.0, 0.03, line));
 		rough = mix(rough, 1.0, 1.0 - smoothstep(0.0, 0.03, line));
+		snow_bias += (1.0 - smoothstep(0.0, 0.05, line)) * 0.1;
 	} else if (pattern == 5) {
-		// irregular stone pavers (ishidatami)
 		float row = floor(v_opos.z / pattern_size);
 		float x = v_opos.x / (pattern_size * 1.6) + hash11(row) * 7.0;
 		float col = floor(x);
@@ -129,21 +156,70 @@ void fragment() {
 		float sid = hash21(vec2(col, row));
 		base = mix(albedo_b, albedo, sid) * (0.8 + 0.4 * d);
 		ao *= mix(0.3, 1.0, smoothstep(0.0, 0.06, line));
+		// slightly domed stones
+		onrm.x += (f.x - 0.5) * 0.25;
+		onrm.z += (f.y - 0.5) * 0.25;
+		onrm = normalize(onrm);
 		snow_bias += (1.0 - smoothstep(0.0, 0.08, line)) * 0.25;
 	} else if (pattern == 6) {
-		// corrugated / ribbed metal & shutters
 		float f = fract(hcoord / pattern_size);
-		onrm += vec3(abs(n.x) > abs(n.z) ? 0.0 : 1.0, 0.0, abs(n.x) > abs(n.z) ? 1.0 : 0.0) * cos(f * 6.28318) * 0.35;
+		onrm += haxis * cos(f * 6.28318) * 0.35;
 		onrm = normalize(onrm);
 		ao *= 0.75 + 0.25 * sin(f * 6.28318);
 		porosity = 0.3;
 	} else if (pattern == 7) {
-		// gravel ballast
 		float g1 = texture(detail_tex, v_opos.xz * 1.7).r;
 		float g2 = texture(detail_tex, v_opos.xz * 4.3 + 0.3).r;
 		base = mix(albedo_b, albedo, g1) * (0.7 + 0.6 * g2);
 		ao *= 0.45 + 0.55 * smoothstep(0.15, 0.6, g1);
 		porosity = 0.8;
+	}
+
+	// aggregate grain (concrete / stone)
+	if (grain_amount > 0.0) {
+		float m1 = tri_sample(micro_tex, v_opos * micro_scale * 1.7, w);
+		float spk = smoothstep(0.72, 0.86, m1);
+		float pit = 1.0 - smoothstep(0.08, 0.2, m1);
+		base *= 1.0 + (spk * 0.35 - pit * 0.35) * grain_amount;
+	}
+	// hairline cracks on horizontal slabs
+	if (crack_amount > 0.0 && !vertical_face) {
+		float cv = texture(crack_tex, v_wpos.xz * 0.11).r;
+		float cmask = smoothstep(0.5, 0.68, texture(detail_tex, v_wpos.xz * 0.04 + 0.5).r);
+		float crack = (1.0 - smoothstep(0.0, 0.035, cv)) * cmask * crack_amount;
+		base *= 1.0 - crack * 0.7;
+		rough = mix(rough, 1.0, crack);
+		ao *= 1.0 - crack * 0.4;
+	}
+	// tenji: yellow tactile paving (guidance bars, warning dots near the crossing / crosswalks)
+	if (tenji > 0.0 && !vertical_face) {
+		float ax = abs(v_wpos.x);
+		float s_abs = abs(dot(v_wpos.xz, track_n2));
+		float zc = abs(abs(v_wpos.z) - 11.39);
+		bool warn = (s_abs > 5.5 && s_abs < 6.3) || (zc < 1.45 && ax < 4.85);
+		bool guide = ax > 4.9 && ax < 5.2;
+		if (ax > 4.2 && ax < 6.35 && (warn || guide) && (warn ? true : (s_abs > 6.3))) {
+			vec2 tp = vec2(v_wpos.x, v_wpos.z) / 0.3;
+			vec2 tf = fract(tp);
+			float grout = 1.0 - smoothstep(0.0, 0.03, min(min(tf.x, 1.0 - tf.x), min(tf.y, 1.0 - tf.y)));
+			vec3 bump = vec3(0.0);
+			float relief = 0.0;
+			if (warn) {
+				vec2 q = fract(tf * 5.0) - 0.5;
+				float r = length(q);
+				relief = 1.0 - smoothstep(0.2, 0.3, r);
+				bump = vec3(q.x, 0.0, q.y) * relief * 2.0;
+			} else {
+				float q = fract(tf.x * 4.0) - 0.5;
+				relief = 1.0 - smoothstep(0.18, 0.3, abs(q));
+				bump = vec3(q, 0.0, 0.0) * relief * 2.0;
+			}
+			base = mix(vec3(0.85, 0.62, 0.05), vec3(0.95, 0.72, 0.1), relief) * (0.85 + 0.2 * d);
+			base *= 1.0 - grout * 0.5;
+			onrm = normalize(onrm + bump);
+			rough = mix(0.55, 0.45, relief);
+			snow_bias -= relief * 0.15;
+		}
 	}
 
 	// grime / water streaks
@@ -152,37 +228,65 @@ void fragment() {
 	vec3 vcol = mix(vec3(1.0), COLOR.rgb, vertex_color_amount);
 	base *= vcol;
 
-	// world-space normal of the perturbed surface
 	vec3 wn = normalize(mat3(MODEL_MATRIX) * onrm);
 	vec3 gn = normalize(v_wnrm + vec3(0.0, 1e-5, 0.0));
 
 	// ---------- Snow layer ----------
-	float sn_low = texture(detail_tex, v_wpos.xz * 0.07 + vec2(0.31, 0.77)).r;
-	float sn_hi = texture(detail_tex, v_wpos.xz * 0.9 + v_wpos.y * 0.3).r;
+	vec2 sp = v_wpos.xz;
+	float f1 = texture(detail_tex, sp * 0.045 + vec2(0.31, 0.77)).r;
+	float f2 = texture(detail_tex, sp * 0.17 + vec2(0.53, 0.11)).r;
+	float f3 = texture(micro_tex, sp * 0.6 + v_wpos.y * 0.3).r;
+	float f4 = texture(micro_tex, sp * 2.3).r;
+	float fbm = f1 * 0.5 + f2 * 0.28 + f3 * 0.15 + f4 * 0.07;
+	float sn_hi = texture(detail_tex, sp * 0.9 + v_wpos.y * 0.3).r;
 	float upness = gn.y + (sn_hi - 0.5) * 0.3 + snow_bias;
-	float snow = smoothstep(snow_threshold - 0.07, snow_threshold + 0.07, upness);
-	snow *= smoothstep(snow_patchiness - 0.18, snow_patchiness + 0.18, sn_low + 0.12);
-	snow *= snow_amount;
-	float slush = clamp(snow * (1.0 - snow) * 4.0, 0.0, 1.0);
+	float up_mask = smoothstep(snow_threshold - 0.07, snow_threshold + 0.07, upness) * snow_amount;
+	float acc = 0.0;
+	if (snow_edge_mode > 0) {
+		float coord = snow_edge_mode == 1 ? abs(v_wpos.x) : abs(dot(v_wpos.xz, track_n2));
+		acc = max(exp(-abs(coord - snow_edges.x) / 0.32), exp(-abs(coord - snow_edges.y) / 0.45));
+	}
+	float cover_v = snow_patchiness > 0.0 ? (fbm + acc * 0.55 + snow_bias * 0.5 - snow_patchiness) : 1.0;
+	float s_thin = smoothstep(-0.05, 0.03, cover_v) * up_mask;     // translucent slush film
+	float s_full = smoothstep(0.02, 0.2, cover_v) * up_mask;       // thick granular snow
+	float rim = smoothstep(-0.2, -0.04, cover_v) * (1.0 - smoothstep(-0.05, 0.03, cover_v)) * up_mask;
+	float edge_slush = clamp(up_mask * (1.0 - up_mask) * 4.0, 0.0, 1.0);
 
 	// ---------- Wetness ----------
-	float splash = 1.0 - smoothstep(0.0, 1.1, v_wpos.y);
+	float base_y = v_wpos.y;
+	float damp_edge = 0.32 + 0.28 * f2 + 0.1 * f3;
+	float splash = (1.0 - smoothstep(damp_edge - 0.08, damp_edge, base_y)) * float(vertical_face);
 	float under = smoothstep(-0.1, -0.6, gn.y);
-	float wet = clamp(wetness * porosity * (0.7 + 0.6 * sn_low) + splash * 0.35 + under * 0.5, 0.0, 1.0) * (1.0 - snow);
-	base *= mix(1.0, 0.5, wet);
+	float wet = clamp(wetness * porosity * (0.6 + 0.6 * f1) + splash * 0.75 + under * 0.5, 0.0, 1.0);
+	wet = max(wet * (1.0 - s_thin), rim * 0.95);
+	base *= mix(1.0, 0.45, wet);
 	base *= mix(1.0, 0.7, under);
-	rough = mix(rough, 0.18, wet * 0.85);
+	rough = mix(rough, 0.17, wet * 0.9);
 
 	vec3 snow_col = vec3(0.88, 0.91, 0.97) * (0.9 + 0.1 * sn_hi);
-	snow_col = mix(snow_col, vec3(0.62, 0.66, 0.72), slush * 0.6);
-	vec3 final_n = normalize(mix(wn, normalize(gn + (vec3(sn_hi, 0.0, sn_low) - 0.5) * 0.12), snow));
+	vec3 slush_col = mix(base, vec3(0.6, 0.64, 0.7), 0.55);
+	vec3 col = mix(base, slush_col, s_thin);
+	col = mix(col, snow_col, s_full);
+	col = mix(col, vec3(0.62, 0.66, 0.72), edge_slush * 0.5 * (1.0 - s_thin));
+	float r = mix(rough, 0.2, s_thin * (1.0 - s_full));
+	r = mix(r, 0.85, s_full);
+	r -= edge_slush * 0.3;
+	// granular snow normal + view-dependent sparkle
+	vec3 sn_n = normalize(gn + (vec3(f4, 0.0, f3) - 0.5) * 0.2 + (vec3(sn_hi, 0.0, f1) - 0.5) * 0.1);
+	vec3 final_n = normalize(mix(wn, sn_n, s_full));
+	// tiny round ice-crystal glints that twinkle as the view direction changes
+	vec3 gp = v_wpos * 220.0;
+	vec3 cell = floor(gp);
+	float gr = length(fract(gp) - 0.5);
+	float glint = step(0.9975, hash31(cell + floor(VIEW * 7.0) * 17.0)) * (1.0 - smoothstep(0.15, 0.35, gr)) * s_full;
 
-	ALBEDO = mix(base, snow_col, snow);
-	ROUGHNESS = clamp(mix(rough, 0.62, snow) - slush * 0.35, 0.02, 1.0);
-	METALLIC = metallic * (1.0 - snow);
+	ALBEDO = col;
+	ROUGHNESS = clamp(r, 0.02, 1.0);
+	METALLIC = metallic * (1.0 - s_thin);
 	SPECULAR = 0.5;
-	AO = mix(ao, 1.0, snow * 0.7);
+	AO = mix(ao, 1.0, s_full * 0.7);
 	AO_LIGHT_AFFECT = 0.35;
+	SSS_STRENGTH = s_full * 0.25;
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);
-	EMISSION = emission_color * emission_energy * (1.0 - snow);
+	EMISSION = emission_color * emission_energy * (1.0 - s_full) + vec3(0.75, 0.82, 1.0) * glint * 0.6;
 }

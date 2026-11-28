@@ -18,6 +18,7 @@ const AmbienceScript := preload("res://scripts/audio/ambience.gd")
 const PlayerScript := preload("res://scripts/actors/player.gd")
 const HudScript := preload("res://scripts/ui/hud.gd")
 const VerifyScript := preload("res://scripts/verify.gd")
+const TraversalScript := preload("res://scripts/qa/traversal_test.gd")
 
 const SPAWN := Vector3(-2.6, 0.3, 30.0)
 const SPAWN_YAW := 0.12
@@ -40,6 +41,8 @@ static func has_flag(flag: String) -> bool:
 
 func _ready() -> void:
 	verify_mode = has_flag("--verify")
+	# the game starts muted; M toggles sound (or launch with --sound)
+	AudioServer.set_bus_mute(0, not has_flag("--sound"))
 	var t0 := Time.get_ticks_msec()
 	_timed("atmosphere", func() -> void: atmosphere = Atmosphere.build(self))
 	_timed("terrain", func() -> void: Terrain.build(self))
@@ -69,6 +72,7 @@ func _ready() -> void:
 	_timed("probes", func() -> void: _reflection_probes())
 	_apply_debug_flags()
 	_spawn_player()
+	_settle_petals()
 	print("[SnowSakura] world built in %d ms %s" % [Time.get_ticks_msec() - t0, str(build_ms)])
 	if verify_mode:
 		var v := Node.new()
@@ -76,6 +80,13 @@ func _ready() -> void:
 		v.name = "Verify"
 		add_child(v)
 		v.call("start", self)
+
+func _settle_petals() -> void:
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if sakura:
+		var n: int = sakura.call("place_fallen_petals", get_world_3d().direct_space_state, self)
+		print("[Sakura] %d fallen petals settled by raycast" % n)
 
 ## Developer toggles for isolating rendering issues: --no-vfog --no-sdfgi
 ## --no-ssr --no-glow --no-ssao --no-ssil --no-fogvol --no-lights
@@ -104,30 +115,63 @@ func _apply_debug_flags() -> void:
 ## Fixed QC camera angles, derived from the layout so they track design changes.
 func verify_shot_overrides(_shots: Array) -> Array:
 	var iz := Izakaya.world_xform()
-	return [
-		{"name": "01_street", "pos": Vector3(-2.4, 1.7, 31.0), "look": Vector3(1.0, 2.2, 0.0)},
-		{"name": "02_crossing", "pos": L.rail_to_world(-15.0, 8.2, 1.65), "look": L.rail_to_world(4.0, -6.0, 1.6)},
-		{"name": "03_alley", "pos": L.rail_to_world(-32.0, -10.6, 1.65), "look": L.rail_to_world(2.0, -14.5, 2.2)},
-		{"name": "04_interior", "pos": iz * Vector3(3.9, 1.55, -1.2), "look": iz * Vector3(-0.8, 1.15, -4.6)},
-		{"name": "05_overview", "pos": Vector3(-30.0, 24.0, 44.0), "look": Vector3(2.0, 0.0, -4.0)},
-		{"name": "06_doorstep", "pos": iz * Vector3(-2.9, 1.6, 2.4), "look": Vector3(0.0, 1.5, 6.0)},
-		{"name": "07_train", "pos": Vector3(-5.4, 1.65, 13.5), "look": L.rail_to_world(14.0, -1.9, 2.4)},
+	var shots := [
+		{"name": "01_crossing", "pos": Vector3(-4.6, 1.7, 15.0), "look": Vector3(2.5, 1.5, -4.0)},
+		{"name": "02_sidewalk_snow", "pos": Vector3(-5.7, 1.15, 21.5), "look": Vector3(-4.7, 0.05, 17.6)},
+		{"name": "03_side_road", "pos": L.rail_to_world(-32.0, -10.6, 1.65), "look": L.rail_to_world(2.0, -14.5, 2.2)},
 	]
+	# building-to-building junction: frame the first fenced service gap on an alley row
+	var spots: Array = town.get_meta("gap_spots", []) if town else []
+	var junction := {"name": "04_junction", "pos": L.rail_to_world(-24.0, 10.0, 1.6), "look": L.rail_to_world(-24.0, 13.6, 1.8)}
+	for sp: Dictionary in spots:
+		var pos: Vector3 = sp["pos"]
+		var nrm: Vector3 = sp["normal"]
+		if absf(L.rail_s(pos)) > L.ROW_NEAR - 0.5 and absf(L.rail_s(pos)) < L.ROW_NEAR + 1.0:
+			junction = {"name": "04_junction", "pos": pos + nrm * 3.2 + nrm.cross(Vector3.UP) * 1.2 + Vector3(0, 1.6, 0), "look": pos + Vector3(0, 1.3, 0)}
+			break
+	shots.append(junction)
+	shots.append({"name": "05_interior", "pos": iz * Vector3(3.9, 1.55, -1.2), "look": iz * Vector3(-0.8, 1.15, -4.6)})
+	shots.append({"name": "06_train", "pos": Vector3(-5.4, 1.65, 13.5), "look": L.rail_to_world(14.0, -1.9, 2.4)})
+	return shots
 
-## QC: walk the player from the alley straight through the izakaya doorway.
+## Called by the verify harness as each QC camera is placed.
+func on_verify_shot(shot_name: String) -> void:
+	if shot_name.begins_with("06") and train:
+		train.call("force_pose", 30.0, 1)
+
+var _traversal: Node
+
+## QC: drive the player over kerbs, the crossing, alleys and into the izakaya,
+## then ray-test every facade line for gaps.
 func verify_walk_test_start() -> void:
-	var iz := Izakaya.world_xform()
-	player.global_position = iz * Vector3(-2.97, 0.1, 2.2)
-	player.velocity = Vector3.ZERO
-	player.set("auto_move", -iz.basis.z)
+	if train:
+		train.set("running", false)
+		train.call("_hide_all", true)
 	var cam: Camera3D = player.get("cam")
 	cam.current = true
+	_traversal = Node.new()
+	_traversal.set_script(TraversalScript)
+	_traversal.name = "TraversalTest"
+	add_child(_traversal)
+	_traversal.call("start", self, player)
+
+func verify_walk_test_done() -> bool:
+	return _traversal != null and bool(_traversal.get("done"))
 
 func verify_walk_test_result() -> bool:
-	var local := Izakaya.world_xform().affine_inverse() * player.global_position
-	player.set("auto_move", Vector3.ZERO)
-	print("[Verify] player ended at izakaya-local %s, surface=%s" % [str(local), player.get("surface")])
-	return local.z < -1.5 and absf(local.x + 2.97) < 0.6
+	if _traversal == null or not bool(_traversal.get("done")):
+		print("[Verify] traversal test did not complete")
+		return false
+	var r: Dictionary = _traversal.get("report")
+	var gaps: Dictionary = r["facade_gaps"]
+	print("[Verify] traversal: %d legs, %.1f m walked, %d kerb/step-ups, stalls=%d, timeouts=%d, entered izakaya=%s" % [
+		r["legs"], r["distance_m"], r["kerb_steps"], (r["stalls"] as Array).size(), (r["timeouts"] as Array).size(), str(r["entered_izakaya"])])
+	for st in r["stalls"]:
+		print("[Verify]   stall: ", st)
+	for st in r["timeouts"]:
+		print("[Verify]   timeout: ", st)
+	print("[Verify] facade gap rays: %d cast, %d open %s" % [gaps["rays"], gaps["open"], str(gaps["first"])])
+	return (r["stalls"] as Array).is_empty() and (r["timeouts"] as Array).is_empty() and bool(r["entered_izakaya"]) and int(gaps["open"]) == 0
 
 func _ambience() -> void:
 	ambience = Node.new()
@@ -139,21 +183,18 @@ func _ambience() -> void:
 		vend.append((n as Node3D).global_position + Vector3(0, 1.0, 0))
 	ambience.call("setup", Izakaya.world_xform() * Vector3(0.5, 1.6, -4.0), vend)
 
-## Called by the verify harness as each QC camera is placed.
-func on_verify_shot(shot_name: String) -> void:
-	if shot_name.begins_with("07") and train:
-		train.call("force_pose", 30.0, 1)
-
 func _reflection_probes() -> void:
-	# street-level probes tuned for wet asphalt, shop glass and rails
-	Atmosphere.add_reflection_probe(self, Vector3(0, 4, 18), Vector3(16, 10, 30), false, 0.9)
-	Atmosphere.add_reflection_probe(self, Vector3(0, 4, -20), Vector3(16, 10, 30), false, 0.9)
-	Atmosphere.add_reflection_probe(self, Vector3(0, 4, 0), Vector3(22, 10, 14), false, 1.0)
+	# Overlapping, blended probe boxes covering every walkable street:
+	# 5 along the main road, 10 along the railway corridor + both alleys.
+	for k in 5:
+		var z := -52.0 + 26.0 * k
+		Atmosphere.add_reflection_probe(self, Vector3(0, 4.5, z), Vector3(14.5, 11, 31), false, 0.9, 3.0)
 	for zs: float in [-1.0, 1.0]:
-		for xs: float in [-1.0, 1.0]:
-			var c := L.rail_to_world(xs * 30.0, zs * L.ALLEY_Z, 3.0)
-			var rp := Atmosphere.add_reflection_probe(self, c, Vector3(48, 8, 8), false, 0.8)
+		for k in 5:
+			var xr := -50.0 + 25.0 * k
+			var rp := Atmosphere.add_reflection_probe(self, L.rail_to_world(xr, zs * 6.9, 4.0), Vector3(30, 9, 14.6), false, 0.85, 3.0)
 			rp.rotation.y = deg_to_rad(L.TRACK_ANGLE_DEG)
+			rp.position = L.rail_to_world(xr, zs * 6.9, 4.0)
 
 func _timed(label: String, fn: Callable) -> void:
 	if has_flag("--skip-" + label):
@@ -178,8 +219,15 @@ func _spawn_player() -> void:
 	hud.set("player", player)
 	add_child(hud)
 	player.connect("photo_mode_changed", func(a: bool) -> void: hud.call("set_photo_mode", a))
+	hud.call_deferred("set_muted", AudioServer.is_bus_mute(0))
 	if verify_mode:
 		hud.visible = false
+
+func set_muted(muted: bool) -> void:
+	AudioServer.set_bus_mute(0, muted)
+	if hud:
+		hud.call("set_muted", muted)
+	print("[SnowSakura] sound %s" % ("muted" if muted else "on"))
 
 func _exit_tree() -> void:
 	# release statically cached procedural textures/materials cleanly
@@ -197,6 +245,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("fullscreen"):
 		var m := DisplayServer.window_get_mode()
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if m == DisplayServer.WINDOW_MODE_FULLSCREEN else DisplayServer.WINDOW_MODE_FULLSCREEN)
+	elif event.is_action_pressed("toggle_mute"):
+		set_muted(not AudioServer.is_bus_mute(0))
 	elif event.is_action_pressed("screenshot"):
 		var dir := OS.get_user_data_dir().path_join("screenshots")
 		DirAccess.make_dir_recursive_absolute(dir)

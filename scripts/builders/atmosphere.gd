@@ -125,11 +125,18 @@ static func build(root: Node3D) -> Dictionary:
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.03
 	sun.shadow_normal_bias = 1.2
-	sun.shadow_blur = 1.5
+	sun.shadow_blur = 2.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 140.0
+	# the diorama spans ~130 m corner to corner from any standing point: keep
+	# the whole map inside the cascades and fade gently instead of cutting off
+	sun.directional_shadow_max_distance = 190.0
+	sun.directional_shadow_split_1 = 0.05
+	sun.directional_shadow_split_2 = 0.15
+	sun.directional_shadow_split_3 = 0.4
+	sun.directional_shadow_fade_start = 0.8
 	sun.directional_shadow_blend_splits = true
-	sun.light_angular_distance = 1.5
+	sun.directional_shadow_pancake_size = 30.0
+	sun.light_angular_distance = 2.0
 	sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
 	root.add_child(sun)
 
@@ -147,7 +154,7 @@ static func build(root: Node3D) -> Dictionary:
 	return {"environment": env, "sun": sun, "attributes": attrs, "world_env": we}
 
 static func add_reflection_probe(parent: Node3D, pos: Vector3, size: Vector3, interior := false,
-		intensity := 1.0) -> ReflectionProbe:
+		intensity := 1.0, blend := 2.5) -> ReflectionProbe:
 	var rp := ReflectionProbe.new()
 	rp.position = pos
 	rp.size = size
@@ -155,6 +162,7 @@ static func add_reflection_probe(parent: Node3D, pos: Vector3, size: Vector3, in
 	rp.interior = interior
 	rp.intensity = intensity
 	rp.update_mode = ReflectionProbe.UPDATE_ONCE
+	rp.blend_distance = blend
 	rp.enable_shadows = true
 	rp.max_distance = 0.0
 	# screen-texture materials (frosted glass) have no valid screen buffer in

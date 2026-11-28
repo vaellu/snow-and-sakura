@@ -13,7 +13,7 @@ const ACCEL := 8.0
 const AIR_ACCEL := 2.0
 const GRAVITY := 9.8
 const EYE_HEIGHT := 1.62
-const STEP_HEIGHT := 0.34
+const STEP_HEIGHT := 0.35
 const MOUSE_SENS := 0.0022
 const INTERACT_RANGE := 2.6
 
@@ -40,6 +40,8 @@ var _fs_pos := 0
 var _fs_bank: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 var _smoothed_cam_y := EYE_HEIGHT
+var _air_time := 0.0
+var steps_taken := 0
 
 static func ensure_input_actions() -> void:
 	var keys := {
@@ -48,7 +50,7 @@ static func ensure_input_actions() -> void:
 		"sprint": [KEY_SHIFT], "interact": [KEY_E], "photo_mode": [KEY_TAB],
 		"fly_up": [KEY_SPACE, KEY_E], "fly_down": [KEY_CTRL, KEY_Q],
 		"toggle_help": [KEY_F1], "fullscreen": [KEY_F11], "screenshot": [KEY_F12],
-		"release_mouse": [KEY_ESCAPE],
+		"release_mouse": [KEY_ESCAPE], "toggle_mute": [KEY_M],
 	}
 	for action in keys:
 		if not InputMap.has_action(action):
@@ -61,7 +63,7 @@ static func ensure_input_actions() -> void:
 func _ready() -> void:
 	ensure_input_actions()
 	_rng.seed = 77
-	floor_snap_length = 0.45
+	floor_snap_length = 0.35
 	floor_max_angle = deg_to_rad(50.0)
 	safe_margin = 0.02
 	var cs := CollisionShape3D.new()
@@ -182,34 +184,45 @@ func _physics_process(delta: float) -> void:
 	velocity.z = hv.z
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
+		_air_time += delta
 	else:
 		velocity.y = minf(velocity.y, 0.0)
+		_air_time = 0.0
 	_try_step_up(delta)
 	move_and_slide()
 	_update_bob(delta, hv.length())
 	_update_surface()
 	_update_look_target()
 
+## Stair / kerb step-up solver: probe ahead at foot height; if a wall-like
+## contact blocks us, search for the lowest lift (<= STEP_HEIGHT) that clears
+## it, move up-and-over, then snap back down onto the new surface.
 func _try_step_up(delta: float) -> void:
-	var motion := Vector3(velocity.x, 0, velocity.z) * delta
-	if motion.length() < 0.0005 or not is_on_floor():
+	var hv := Vector3(velocity.x, 0, velocity.z)
+	if hv.length() < 0.05 or _air_time > 0.15:
 		return
+	var motion := hv * delta
+	var probe := hv.normalized() * maxf(motion.length(), 0.1)
 	var col := KinematicCollision3D.new()
-	if not test_move(global_transform, motion, col):
+	if not test_move(global_transform, probe, col):
 		return
 	if col.get_normal().y > 0.7:
-		return   # it's a walkable slope, move_and_slide handles it
-	var up := Vector3.UP * STEP_HEIGHT
-	if test_move(global_transform, up):
+		return   # walkable slope: move_and_slide handles it
+	var step := -1.0
+	for h: float in [0.06, 0.12, 0.18, 0.24, 0.3, STEP_HEIGHT]:
+		if test_move(global_transform, Vector3.UP * h):
+			break   # head would hit something
+		if not test_move(global_transform.translated(Vector3.UP * h), probe):
+			step = h
+			break
+	if step < 0.0:
 		return
-	var raised := global_transform.translated(up)
-	if test_move(raised, motion * 1.5):
-		return
-	global_position += up + motion
+	global_position += Vector3.UP * step + motion
 	var down := KinematicCollision3D.new()
-	if test_move(global_transform, Vector3.DOWN * (STEP_HEIGHT + 0.05), down):
+	if test_move(global_transform, Vector3.DOWN * (step + 0.1), down):
 		global_position += down.get_travel()
-	_smoothed_cam_y -= STEP_HEIGHT * 0.6   # cushion the camera so the step feels smooth
+	_smoothed_cam_y -= step * 0.7
+	steps_taken += 1
 
 func _update_bob(delta: float, speed: float) -> void:
 	var moving := is_on_floor() and speed > 0.3

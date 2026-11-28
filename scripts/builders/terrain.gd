@@ -134,7 +134,9 @@ static func _sidewalks(parent: Node3D) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = m
 		parent.add_child(mi)
-		add_trimesh(body, m)
+	# Collision is a separate, chamfered surface: 45-degree ramps replace the
+	# vertical kerb faces on both edges so nothing snags the player's feet.
+	add_trimesh(body, _sidewalk_collision())
 
 ## Stone-paved pedestrian alleys parallel to the railway (rail frame).
 static func _alleys(parent: Node3D) -> void:
@@ -193,8 +195,13 @@ static func _snowbanks(parent: Node3D) -> void:
 				_bank(mb, Vector3(3.72 * sg, 0, 0), z, z_end, 0.55, rng.randf_range(0.22, 0.42), sg, rng.randi())
 				_bank(clean, Vector3((L.STREET_EDGE - 0.35) * sg, 0, 0), z, z_end, 0.7, rng.randf_range(0.25, 0.5), sg, rng.randi())
 			z = z_end + rng.randf_range(0.8, 3.5)
-	mb.to_instance(parent, Mats.surface("snow_dirty"), "RoadSnowBanks")
-	clean.to_instance(parent, Mats.surface("snow", {"snow_threshold": 0.1}), "SidewalkSnowBanks")
+	var a := mb.to_instance(parent, Mats.surface("snow_dirty"), "RoadSnowBanks")
+	var b := clean.to_instance(parent, Mats.surface("snow", {"snow_threshold": 0.1}), "SidewalkSnowBanks")
+	var body := static_body(parent, "SnowBankDetail", "snow")
+	body.collision_layer = 2
+	body.collision_mask = 0
+	add_trimesh(body, a.mesh)
+	add_trimesh(body, b.mesh)
 
 static func _bank(mb: MB, base: Vector3, z0: float, z1: float, width: float, height: float, sg: float, seed: int) -> void:
 	var n := FastNoiseLite.new()
@@ -239,3 +246,30 @@ static func _embankments(parent: Node3D) -> void:
 	var mi := mb.to_instance(parent, Mats.surface("snow", {"snow_patchiness": 0.3}), "CrossingEmbankment")
 	var body := static_body(parent, "EmbankmentBody", "gravel")
 	add_trimesh(body, mi.mesh)
+
+const CHAMFER := 0.16
+
+static func sidewalk_collision_height(x: float, z: float) -> float:
+	var ax := absf(x)
+	var road := L.road_surface(x, z)
+	var top := road + L.CURB_H * L.curb_factor(x, z)
+	if ax <= L.ROAD_HALF - CHAMFER:
+		return road
+	if ax <= L.ROAD_HALF:
+		return lerpf(road, top, (ax - (L.ROAD_HALF - CHAMFER)) / CHAMFER)
+	if ax <= L.STREET_EDGE:
+		return top
+	return lerpf(top, minf(top, 0.03), clampf((ax - L.STREET_EDGE) / 0.22, 0.0, 1.0))
+
+static func _sidewalk_collision() -> ArrayMesh:
+	var mb := MB.new()
+	var nz := 280
+	for side: float in [-1.0, 1.0]:
+		var sg: float = side
+		var fn := func(x: float, z: float) -> float: return sidewalk_collision_height(x * sg, z)
+		var xf := Transform3D(Basis.from_scale(Vector3(sg, 1, 1)), Vector3.ZERO)
+		mb.grid(xf, L.ROAD_HALF - CHAMFER - 0.05, -70, L.ROAD_HALF - CHAMFER, 70, 1, nz, fn)
+		mb.grid(xf, L.ROAD_HALF - CHAMFER, -70, L.ROAD_HALF, 70, 1, nz, fn)
+		mb.grid(xf, L.ROAD_HALF, -70, L.STREET_EDGE, 70, 4, nz, fn)
+		mb.grid(xf, L.STREET_EDGE, -70, L.STREET_EDGE + 0.22, 70, 1, nz, fn)
+	return mb.commit()

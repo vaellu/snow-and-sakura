@@ -51,15 +51,24 @@ void fragment() {
 		alb = vec3(0.75, 0.72, 0.65) * (1.0 - kumiko * 0.8);
 		rough = 0.85;
 	} else if (type < 0.75) {
-		// shop interior: ceiling glow, shelves, product dots, silhouettes
-		float ceiling = smoothstep(0.55, 1.0, n01.y);
-		vec3 base = light * (0.45 + 0.6 * ceiling);
-		float shelf = step(0.82, fract(n01.y * 5.0)) * step(n01.y, 0.8);
-		vec2 cell = floor(vec2(uv.x * 7.0, n01.y * 5.0));
+		// shop interior: fluorescent ceiling tubes, back-lit aisle, gondola
+		// shelves with small, muted products and dark gaps, a floor gradient
+		float ceiling = smoothstep(0.78, 1.0, n01.y);
+		float tubes = step(0.86, n01.y) * step(abs(fract(uv.x / 1.2) - 0.5), 0.36) * step(abs(n01.y - 0.93), 0.012);
+		vec3 base = light * (0.18 + 0.5 * ceiling + 0.25 * smoothstep(0.1, 0.7, n01.y));
+		base += light * tubes * 3.0;
+		float shelf_y = fract(n01.y * 4.5);
+		float shelf = step(0.86, shelf_y) * step(n01.y, 0.72) * step(0.12, n01.y);
+		float upright = step(abs(fract(uv.x / 0.9) - 0.5), 0.02) * step(n01.y, 0.74);
+		vec2 cell = floor(vec2(uv.x * 9.0, n01.y * 4.5));
 		vec3 prod = vec3(hash21(cell), hash21(cell + 3.1), hash21(cell + 7.7));
-		float pmask = step(0.35, hash21(cell + 1.3)) * step(n01.y, 0.8) * step(0.15, n01.y) * (1.0 - shelf);
-		base = mix(base, base * (0.45 + prod * 0.9), pmask * 0.7);
-		base *= 1.0 - shelf * 0.6;
+		prod = mix(vec3(dot(prod, vec3(0.33))), prod, 0.45);           // muted packaging
+		float pw = fract(uv.x * 9.0);
+		float pmask = step(0.12, pw) * step(pw, 0.88) * step(0.15, shelf_y) * step(shelf_y, 0.8) * step(0.3, hash21(cell + 1.3));
+		pmask *= step(0.12, n01.y) * step(n01.y, 0.72);
+		base = mix(base, base * (0.35 + prod * 0.9), pmask * 0.85);
+		base *= 1.0 - shelf * 0.5 - upright * 0.7;
+		base *= mix(0.45, 1.0, smoothstep(0.0, 0.2, n01.y));         // dark floor
 		// silhouettes of a couple of customers
 		float person = 0.0;
 		for (int i = 0; i < 2; i++) {

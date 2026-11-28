@@ -10,13 +10,13 @@ Everything is **generated procedurally at startup**: every mesh, material,
 texture, particle system and sound. The repository contains no image, model or
 audio assets.
 
-![Train at the crossing](docs/screenshots/07_train.jpg)
+![Train at the crossing](docs/screenshots/06_train.jpg)
 
 | | |
 |---|---|
-| ![Street](docs/screenshots/01_street.jpg) | ![Alley](docs/screenshots/03_alley.jpg) |
-| ![Izakaya interior](docs/screenshots/04_interior.jpg) | ![Crossing](docs/screenshots/02_crossing.jpg) |
-| ![Overview](docs/screenshots/05_overview.jpg) | ![Doorstep](docs/screenshots/06_doorstep.jpg) |
+| ![Main crossing](docs/screenshots/01_crossing.jpg) | ![Sidewalk snow transition](docs/screenshots/02_sidewalk_snow.jpg) |
+| ![Parallel side road](docs/screenshots/03_side_road.jpg) | ![Building junction](docs/screenshots/04_junction.jpg) |
+| ![Izakaya interior](docs/screenshots/05_interior.jpg) | |
 
 *All screenshots are captured automatically by the `--verify` QC harness (see below).*
 
@@ -35,6 +35,7 @@ audio assets.
 | `F1` | Show / hide the controls overlay |
 | `F11` | Fullscreen |
 | `F12` | Save a screenshot to `%APPDATA%/Godot/app_userdata/Snow & Sakura (雪と桜)/screenshots/` |
+| `M` | Mute / unmute. **The game starts muted**; press `M` for sound, or launch with `--sound`. |
 | `Esc` | Release the mouse (click to recapture) |
 
 Things to try: wait at the crossing for a train (one comes every 30–50 s), walk
@@ -71,7 +72,7 @@ the project has no C# code.
 * **Level crossing (fumikiri).** A double-track narrow-gauge (1,067 mm) line crosses the main road at a 15° diagonal. Four warning posts have yellow/black striped poles, crossbucks, alternating red flashers that light the snow and fog, and directional arrow indicators that show which way the train is coming from. Gate arms lower slowly and rise with eased motion. The two-tone electronic bell is synthesized in real time.
 * **Railway.** Gravel ballast, about 1,700 instanced wooden sleepers with tie plates and spikes, extruded rails with a polished anisotropic running band and rusty webs, line-side fences, overhead catenary (masts, lattice beams, sagging messenger wire, zig-zag contact wire, droppers) and three-aspect block signals.
 * **Commuter train.** A 4-car stainless EMU in an original sky-blue and sakura-pink livery. It has lit passenger windows with seat-backs and silhouettes, an LED destination sign, a volumetric headlight beam, tail lamps, and a pantograph pressed against the wire. It runs on a timetable and alternates direction and track, keeping to the left as Japanese lines do.
-* **Town.** 84 generated buildings:
+* **Town.** 90 generated buildings in continuous, flush street frontages:
   * **Machiya** with kōshi lattice façades, mushiko-mado or wooden upper storeys, hisashi pent roofs, kawara tile roofs and snow layers on top.
   * **Concrete storefronts** with lit shop interiors, illuminated sign bands, vertical kanban, balconies, AC units and rooftop water tanks.
 
@@ -82,7 +83,7 @@ the project has no C# code.
   * Frosted, fogged windows: ice crystals creep in from the frames, a condensation haze blurs the view through the glass, and droplets refract it.
   * Inside: a wooden counter and stools, steaming bowls of ramen, sake bottles, hanging menu tags, shadow-casting tungsten pendant lamps, and an interior reflection probe.
 * **Haru-yuki botany & weather.**
-  * 14 recursively grown Somei Yoshino trees arch over the tracks, pruned out of the train and catenary clearance envelope. They carry about 11k instanced blossom-cluster cards and drop about 3k fallen petals.
+  * 14 recursively grown Somei Yoshino trees arch over the tracks, pruned out of the train and catenary clearance envelope. They carry about 11k instanced blossom-cluster cards and fine twig sprays. About 4.4k fallen petals are dropped by physics raycast, so they rest exactly on snow banks, wet asphalt, kerbs and pavers.
   * Two GPU snow layers: a dense one that follows the camera and a sparse one over the whole diorama.
   * Wind- and turbulence-driven petals tumble from every crown and **settle** on roofs, snow and puddles through a heightfield particle collider.
   * Strings of hanami bonbori lanterns run along the trackside walk.
@@ -97,7 +98,8 @@ project.godot                 Forward+, TAA, Jolt physics, large shadow atlases
 scenes/main.tscn              a single Node3D running scripts/world.gd
 scripts/
   world.gd                    build orchestration, player/HUD spawn, verify hooks, debug flags
-  verify.gd                   --verify QC harness (screenshots + render stats + walk test)
+  verify.gd                   --verify QC harness (screenshots + render stats + navigation QC)
+  qa/traversal_test.gd        kerb/crossing/alley/izakaya walk with stall detection + facade gap rays
   proc/
     mesh_builder.gd           SurfaceTool wrapper: box, cylinder, lathe, tube, extrude, grid, panel
                               (auto-winding from normals, NaN-safe normals, metre UVs, UV2)
@@ -149,21 +151,55 @@ shaders/
 * **Volumetric fog** with per-light volumetric energy, so streetlamps, flashers, vending machines and the train headlight throw visible light shafts. A FogVolume adds ground mist with height falloff, and exponential depth/height fog sits behind everything.
 * **ACES Filmic** tonemapping, soft-light **glow/bloom**, **SSAO** and **SSIL**, a subtle far **depth of field**, and light colour grading.
 * Batching:
-  * MultiMesh: sleepers, fastenings, about 6,600 lattice slats, step bolts, hanami lanterns, blossom cards and fallen petals.
+  * MultiMesh: sleepers, fastenings, about 5,000 lattice slats, step bolts, hanami lanterns, blossom cards and fallen petals.
   * GPU particles: snow, petals and steam.
-* Typical frame: about 2,000 draw calls and 2.5 M primitives. About 120 fps at 1600×900 on an RTX 3080.
+* Typical frame: about 2,000 draw calls and 2.5 M primitives. About 95–120 fps at 1600×900 on an RTX 3080.
 
 ### Snow shader
-`surface.gdshader` computes snow from the world-space geometric normal
-(`dot(N, UP)` with a per-material threshold). It perturbs that with
-world-space noise so the edges of the snow cover look natural. Up-facing
-surfaces get crisp, slightly blue-white snow with its own normals and
-roughness; a slushy grey transition band follows the edge. Snow-free surfaces
-get wetter (darker albedo, lower roughness) toward the ground splash zone and
-on downward-facing undersides. Roofs, ridge caps, balconies and parapets also
-get real **snow-layer geometry**, so the snow has thickness at the eaves.
+`surface.gdshader` builds snow from two masks multiplied together:
+* **Up-facing mask:** the world-space geometric normal (`dot(N, UP)` against a per-material threshold).
+* **Organic coverage mask:** four octaves of world-space noise (macro fBm from Perlin plus micro simplex grain). On sidewalks and alleys, an edge-accumulation term piles extra snow along the kerbs and walls (`snow_edge_mode`: 1 measures `|x|` across the main road, 2 measures rail-frame `|s|` across the alleys).
+
+The coverage is soft-feathered with `smoothstep` into three bands:
+1. a dark, wet **rim** on the concrete at the edge of each patch (roughness about 0.17);
+2. a thin, translucent **slush film**;
+3. thick **granular snow** (roughness 0.85). It has its own noise normals, light subsurface scattering, and small view-dependent ice-crystal glints.
+
+Snow-free surfaces get darker and glossier in an irregular damp band along the base of walls and on downward-facing undersides. Roofs, ridge caps, balconies and parapets also get real **snow-layer geometry**, so the snow has thickness at the eaves.
+
+### Surface detail
+Each surface also gets layered noise detail:
+* All noise maps are 1024².
+* **Concrete and asphalt:** aggregate grain with quartz chips and pores, plus hairline cracks from cellular F2−F1 edges. The asphalt also has sealed repair seams.
+* **Road markings:** zebra crosswalks join the alleys across the road.
+* **Tenji paving:** yellow tactile blocks run along the sidewalks, with guidance bars along the sidewalk and warning dots at the crossing and at the crosswalks.
+* **Wood:** grain-direction normals.
+* **Plaster:** stucco micro-relief.
+* **Kawara roofs:** course-step relief and per-tile glaze variation.
+
+### Street continuity & collision
+* **Machinami.**
+  * Lots are placed flush along every facade line and share party walls.
+  * An occasional narrow service gap is closed by a recessed *kurobei* fence with crates, an AC unit or gas cylinders in front of it.
+  * Wider leftover wedges get a kurobei wall flush with the facades.
+  * Invisible backstop walls run just behind every facade line. They leave an opening only at the izakaya entrance.
+* **Collision.**
+  * The kerbs collide as a separate chamfered surface, with 45° ramps in place of the vertical faces on both edges.
+  * The izakaya threshold is a convex ramp.
+  * Snow banks collide on physics layer 2 only. Fallen petals and particles land on them, but the player can't snag on them.
+  * The player also has a step-up solver for anything left: it probes ahead and searches lifts from 0.06 m up to 0.35 m.
+
+### Lighting standards
+`scripts/proc/lighting.gd` sets one palette for the whole map:
+* Streetlamps are 3200 K, and their energy is normalized by mount height, so the alleys and the main road receive the same illuminance.
+* Interiors and shoji spill are 2700 K.
+* The twilight sun's shadows reach 190 m, with tuned PSSM splits, cascade blending and a soft fade.
+* Fifteen overlapping, blended reflection probes cover the main road, the railway corridor and both alleys. The izakaya interior has its own probe.
 
 ### Audio (all synthesized with `AudioStreamGenerator`)
+The master bus starts muted. `M` toggles it, a small indicator in the top-right
+corner shows the state, and `--sound` starts with sound on.
+
 * **Footsteps** match the surface under the player, found by raycasting for collider metadata: snow crunch, gravel, wet asphalt or stone, and wooden floorboards.
 * **The crossing bell** is built from struck inharmonic partials alternating between two pitches.
 * **The train** combines a low rumble, band-passed rail roar, VVVF motor whine, per-axle rail-joint clacks timed to 25 m rail lengths, and a horn. Every frequency is multiplied by a **Doppler factor** `c / (c − v_r)`. `v_r` is the train's velocity projected toward the listener from the nearest point on the train, which is also where the 3D emitter sits.
@@ -175,9 +211,11 @@ get real **snow-layer geometry**, so the snow has thickness at the eaves.
 
 `--verify` runs the build with full rendering and does the following:
 1. waits for SDFGI and the probes to converge;
-2. places a camera at **7 fixed shots** (street, crossing, alley, izakaya interior, overview, doorstep, and the train passing with the gates down);
+2. places a camera at **6 fixed shots**: the main crossing, a sidewalk snow-transition close-up, the parallel side road, a building-to-building junction, the izakaya interior, and the train passing with the gates down;
 3. saves PNGs plus draw-call, primitive and VRAM statistics to `./verify/` (next to the `.exe` when exported);
-4. runs an automated **doorway walk-through test**, in which the player walks from the alley through the sliding door to the counter (PASS/FAIL);
+4. runs the **navigation QC** (PASS/FAIL):
+   * **Traversal.** The real player controller walks 3 routes, about 225 m in total. The routes go road → kerb → sidewalk, over the crossing deck and rails, along a zebra crossing into the alley, along both alleys, and over the izakaya threshold to the counter. A stall is any run of 10+ frames with under 35 % of the expected progress. Any stall or timed-out leg fails the test.
+   * **Facade gaps.** About 1,600 rays are cast from the walkable street into every building row. Any ray that passes the facade line unobstructed is reported as an open gap.
 5. exits cleanly.
 
 Extra QC flags:
@@ -190,10 +228,10 @@ Extra QC flags:
 
 The development gates were:
 1. **Gate 1:** `godot --headless --path . --import` / `--quit` with zero parse or compile errors.
-2. **Gate 2:** QC screenshots checked for floating geometry, z-fighting and blocked doorways. The walk-through test passes.
+2. **Gate 2:** QC screenshots checked for floating geometry, z-fighting and blocked doorways. The navigation QC passes: 0 stalls and 0 open facade gaps.
 3. **Gate 3:** MultiMesh batching is in place, and the verify log contains zero shader compile errors or warnings.
 4. **Gate 4:** the lit dusk shots are checked for exposure, bloom and shadow depth.
-5. **Gate 5:** the release export launches, renders every QC shot and passes the walk-through test.
+5. **Gate 5:** the release export launches, renders every QC shot and passes the navigation QC.
 
 One lesson from Gate 2 is that a single NaN texel ruins a reflection probe. Mip filtering spreads it across the whole cubemap, and TAA then grows it into black blobs on screen. The project guards against this in three ways:
 * every `pow()` call with a possibly negative base was removed;

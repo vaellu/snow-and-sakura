@@ -24,6 +24,7 @@ var _shot_frame := 0
 var _shots: Array = []
 var _fps_samples: Array[float] = []
 var _walk_frame := -1
+var _walk_t0 := 0
 
 func start(w: Node3D) -> void:
 	world = w
@@ -72,9 +73,10 @@ func _process(delta: float) -> void:
 		return
 	if _walk_frame >= 0:
 		_walk_frame += 1
-		if _walk_frame == 330:
+		var timed_out := Time.get_ticks_msec() - _walk_t0 > 240000
+		if world.call("verify_walk_test_done") or timed_out:
 			var ok: bool = world.call("verify_walk_test_result")
-			print("[Verify] doorway walk-through test: %s" % ("PASS" if ok else "FAIL"))
+			print("[Verify] traversal + facade-gap QC: %s" % ("PASS" if ok and not timed_out else "FAIL"))
 			_finish()
 		return
 	if _shot < 0:
@@ -99,6 +101,7 @@ func _process(delta: float) -> void:
 		_shot_frame = 0
 		if _shot >= _shots.size() and world.has_method("verify_walk_test_start") and _walk_frame < 0:
 			_walk_frame = 0
+			_walk_t0 = Time.get_ticks_msec()
 			world.call("verify_walk_test_start")
 			return
 		if _shot >= _shots.size():

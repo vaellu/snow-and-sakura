@@ -97,6 +97,15 @@ static func build(root: Node3D) -> Dictionary:
 	fbody.set_meta("surface", "wood")
 	b.add_child(fbody)
 	Terrain.add_trimesh(fbody, floor_mesh)
+	var ramp := ConvexPolygonShape3D.new()
+	var rx0 := DOOR_X0 - 0.1
+	var rx1 := DOOR_X1 + 0.1
+	ramp.points = PackedVector3Array([
+		Vector3(rx0, 0.0, 0.7), Vector3(rx1, 0.0, 0.7), Vector3(rx0, 0.0, -0.4), Vector3(rx1, 0.0, -0.4),
+		Vector3(rx0, 0.035, 0.7), Vector3(rx1, 0.035, 0.7), Vector3(rx0, FLOOR_Y, -0.4), Vector3(rx1, FLOOR_Y, -0.4)])
+	var rcs := CollisionShape3D.new()
+	rcs.shape = ramp
+	fbody.add_child(rcs)
 	# ceiling boards + beams
 	m.call("wood_light").box_minmax(Transform3D.IDENTITY, Vector3(-W * 0.5 + 0.15, CEIL_Y, -D + 0.15), Vector3(W * 0.5 - 0.15, CEIL_Y + 0.06, -0.15))
 	for i in 5:
@@ -335,6 +344,22 @@ static func build(root: Node3D) -> Dictionary:
 	ab.to_instance(b, Mats.surface("vertex_paint", {"roughness": 0.9}), "MenuBoard")
 	Props.label(b, "本日の\nおすすめ\n\n味噌\nらーめん\n¥850", Transform3D(Basis(Vector3.RIGHT, -0.2), Vector3(WIN_X0 + 0.9, 0.52, 0.775)), 0.07, Color(0.95, 0.95, 0.9), "gothic")
 
+	# stacked beer crates and empties by the side of the shop
+	var crates := MB.new()
+	for k in 3:
+		var cx := WIN_X1 + 0.35 + (k % 2) * 0.46
+		var cz := 0.35 + (k / 2) * 0.36
+		var layers := 3 - k
+		for l in layers:
+			var cp := Vector3(cx, 0.035 + 0.15 + l * 0.29, cz)
+			crates.box(Transform3D(Basis(Vector3.UP, (k - 1) * 0.06), cp), Vector3(0.44, 0.28, 0.34), Color(0.88, 0.68, 0.08))
+			for bi in 6:
+				var bp := cp + Vector3(-0.15 + (bi % 3) * 0.15, 0.14, -0.08 + (bi / 3) * 0.16)
+				crates.cylinder(Transform3D(Basis(), bp), 0.03, 0.012, 0.09, 6, Color(0.25, 0.12, 0.04))
+	crates.to_instance(b, Mats.surface("vertex_paint", {"snow_threshold": 0.55, "roughness": 0.4}), "BeerCrates")
+	var ccb := StaticBody3D.new()
+	b.add_child(ccb)
+	Terrain.add_box_collider(ccb, Transform3D(Basis(), Vector3(WIN_X1 + 0.58, 0.45, 0.53)), Vector3(0.95, 0.9, 0.75))
 	t.call("_end", W, D, wall_h, false)
 
 	# ---------------- light spill + probes ----------------

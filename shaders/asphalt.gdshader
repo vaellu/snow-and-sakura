@@ -6,6 +6,9 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D detail_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D micro_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D crack_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float crosswalk_z = 11.39;
 uniform vec2 track_n = vec2(-0.2588, 0.9659);
 uniform vec2 track_d = vec2(0.9659, 0.2588);
 uniform float road_half = 4.0;
@@ -40,6 +43,17 @@ void fragment() {
 
 	vec3 col = vec3(0.072, 0.072, 0.078) * (0.7 + 0.6 * d_fine) * (0.8 + 0.35 * d_big);
 	col += vec3(0.05) * smoothstep(0.75, 0.9, d_spk); // light aggregate
+	float m1 = texture(micro_tex, xz * 3.7).r;
+	float m2 = texture(micro_tex, xz * 11.0 + 0.37).r;
+	col *= 0.82 + 0.25 * m1;
+	col += vec3(0.06, 0.058, 0.055) * smoothstep(0.8, 0.92, m2);      // quartz chips
+	col *= 1.0 - 0.35 * (1.0 - smoothstep(0.06, 0.16, m2));          // pores
+	// hairline cracks + sealed repair seams
+	float cv = texture(crack_tex, xz * 0.09).r;
+	float crack = (1.0 - smoothstep(0.0, 0.03, cv)) * smoothstep(0.45, 0.62, d_big);
+	float seal = (1.0 - smoothstep(0.0, 0.05, texture(crack_tex, xz * 0.035 + 0.3).r)) * smoothstep(0.6, 0.7, d_mid);
+	col = mix(col, vec3(0.025), crack * 0.85);
+	col = mix(col, vec3(0.03, 0.03, 0.033), seal * 0.7);
 	float rough = 0.82;
 	vec3 tn = texture(normal_tex, xz * 1.3).xyz * 2.0 - 1.0;
 	vec3 wn = normalize(vec3(tn.x * 0.35, 1.0, tn.y * 0.35));
@@ -57,7 +71,11 @@ void fragment() {
 	// zebra pedestrian approach marks near the deck edge
 	float zebra = step(0.5, fract(x / 0.9)) * band(abs_s, crossing_half + 0.9, 0.35, 0.01);
 	paint = max(paint, zebra * 0.0);
+	// zebra crosswalks linking the alleys on either side of the road
+	float zc = abs(abs(z) - crosswalk_z);
+	paint = max(paint, step(zc, 1.5) * step(0.5, fract(x / 0.9 + 0.25)) * step(ax, road_half - 0.45));
 	paint *= smoothstep(0.2, 0.55, d_mid + 0.3 * d_fine);
+	paint *= 1.0 - crack;
 	paint *= 1.0 - deck;
 	col = mix(col, vec3(0.78, 0.78, 0.74), paint);
 	rough = mix(rough, 0.6, paint);
