@@ -25,6 +25,12 @@ var _shots: Array = []
 var _fps_samples: Array[float] = []
 var _walk_frame := -1
 var _walk_t0 := 0
+var _ms_shot := 0.0
+var _ms_n := 0
+var _ms_total := 0.0
+var _ms_total_n := 0
+var _gpu_ms := 0.0
+var _cpu_ms := 0.0
 
 func start(w: Node3D) -> void:
 	world = w
@@ -33,6 +39,10 @@ func start(w: Node3D) -> void:
 	else:
 		out_dir = ProjectSettings.globalize_path("res://").path_join("verify")
 	DirAccess.make_dir_recursive_absolute(out_dir)
+	# uncapped frame rate so the reported GPU cost is real, not the vsync cap
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	Engine.max_fps = 0
 	# keep the editor from importing QC screenshots as project assets
 	var gi := FileAccess.open(out_dir.path_join(".gdignore"), FileAccess.WRITE)
 	if gi:
@@ -85,7 +95,13 @@ func _process(delta: float) -> void:
 		_place(_shots[0])
 		return
 	_shot_frame += 1
-	_fps_samples.append(1.0 / maxf(delta, 0.0001))
+	if _shot_frame > 20:
+		_fps_samples.append(1.0 / maxf(delta, 0.0001))
+		_ms_shot += delta * 1000.0
+		_ms_n += 1
+		var vp := get_viewport().get_viewport_rid()
+		_gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+		_cpu_ms += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
 	if _shot_frame >= SHOT_FRAMES:
 		var shot: Dictionary = _shots[_shot]
 		var img := get_viewport().get_texture().get_image()
@@ -97,6 +113,13 @@ func _process(delta: float) -> void:
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME),
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0])
+		print("[Verify] %s: %.2f ms/frame (%.0f fps)  gpu %.2f ms  render-cpu %.2f ms" % [shot["name"], _ms_shot / maxf(_ms_n, 1), 1000.0 * _ms_n / maxf(_ms_shot, 0.001), _gpu_ms / maxf(_ms_n, 1), _cpu_ms / maxf(_ms_n, 1)])
+		_gpu_ms = 0.0
+		_cpu_ms = 0.0
+		_ms_total += _ms_shot
+		_ms_total_n += _ms_n
+		_ms_shot = 0.0
+		_ms_n = 0
 		_shot += 1
 		_shot_frame = 0
 		if _shot >= _shots.size() and world.has_method("verify_walk_test_start") and _walk_frame < 0:
@@ -114,6 +137,6 @@ func _finish() -> void:
 	for f in _fps_samples:
 		avg += f
 	avg /= maxf(_fps_samples.size(), 1)
-	print("[Verify] done. average fps during capture: %.1f" % avg)
+	print("[Verify] done. GPU-bound average over all shots: %.2f ms/frame = %.1f fps (uncapped)" % [_ms_total / maxf(_ms_total_n, 1), 1000.0 * _ms_total_n / maxf(_ms_total, 0.001)])
 	set_process(false)
 	get_tree().quit(0)

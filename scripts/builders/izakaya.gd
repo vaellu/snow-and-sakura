@@ -222,11 +222,11 @@ static func build(root: Node3D) -> Dictionary:
 		ol.light_color = TUNGSTEN
 		ol.light_energy = 2.6
 		ol.light_indirect_energy = 1.5
-		ol.light_volumetric_fog_energy = 0.6
+		ol.light_volumetric_fog_energy = 0.15
 		ol.omni_range = 9.0
 		ol.omni_attenuation = 1.2
 		ol.light_size = 0.06
-		ol.shadow_enabled = true
+		ol.shadow_enabled = i == 1     # one shadowed pendant is enough to ground the scene
 		ol.shadow_bias = 0.05
 		ol.position = lp + Vector3(0, 0.02, 0)
 		b.add_child(ol)

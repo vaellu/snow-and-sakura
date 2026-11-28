@@ -137,7 +137,7 @@ func _finish() -> void:
 	done = true
 
 func _in_building_zone(w: Vector3) -> bool:
-	return absf(w.x) > L.STREET_EDGE + 0.05 and absf(L.rail_s(w)) > L.ALLEY_Z + L.ALLEY_HALF + 0.35 and maxf(absf(w.x), absf(w.z)) < 63.5
+	return absf(w.x) > L.STREET_EDGE + 0.05 and absf(L.rail_s(w)) > L.ALLEY_Z + L.ALLEY_HALF + 0.35 and maxf(absf(w.x), absf(w.z)) < L.MAP_WALL - 0.8
 
 func _facade_gap_test() -> Dictionary:
 	var town := world.get("town") as Node3D
@@ -150,8 +150,8 @@ func _facade_gap_test() -> Dictionary:
 	var inv := L.rail_xform().affine_inverse()
 	for row: Dictionary in rows:
 		var frame: Transform3D = row["frame"]
-		var u := -63.0
-		while u <= 63.0:
+		var u := -66.0
+		while u <= 66.0:
 			var behind := frame * Vector3(u, 0, -0.6)
 			var front := frame * Vector3(u, 0, 1.0)
 			var lp := inv * behind

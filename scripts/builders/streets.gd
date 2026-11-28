@@ -108,7 +108,7 @@ func _streetlight(base: Vector3, street_dir: Vector3, h: float) -> void:
 	sl.spot_range = (h + 0.3) * 1.75
 	sl.spot_angle = 58.0
 	sl.spot_angle_attenuation = 0.9
-	sl.light_size = 0.15
+	sl.light_size = 0.0
 	sl.shadow_enabled = lamp_count % 2 == 0
 	sl.shadow_bias = 0.05
 	sl.position = end + Vector3(0, -0.12, 0) + street_dir * 0.2
@@ -137,7 +137,7 @@ func _road_lines() -> void:
 	for sx: float in [-1.0, 1.0]:
 		var line: Array[Dictionary] = []
 		var z := -60.0 + (8.0 if sx > 0.0 else 0.0)
-		while z <= 60.0:
+		while z <= 58.0:
 			var p := Vector3(sx * (L.STREET_EDGE - 0.35), 0, z)
 			var s := L.rail_s(p)
 			if absf(s) < 8.5 or absf(absf(s) - L.ALLEY_Z) < 3.0:
@@ -169,7 +169,7 @@ func _alley_lines() -> void:
 		for dir: float in [-1.0, 1.0]:
 			var line: Array[Dictionary] = []
 			var xr := dir * 12.0
-			while absf(xr) < 62.0:
+			while absf(xr) < 56.0:
 				var wp := rx * Vector3(xr, 0, zr)
 				if absf(wp.x) < L.STREET_EDGE + 1.5 or (zs < 0.0 and xr > 3.0 and xr < 15.0):
 					xr += dir * 2.0
@@ -224,7 +224,8 @@ func _hanami_lanterns() -> void:
 						l.light_energy = 0.9
 						l.omni_range = 5.0
 						l.omni_attenuation = 1.4
-						l.light_volumetric_fog_energy = 1.4
+						l.light_volumetric_fog_energy = 0.3
+						l.light_specular = 0.3
 						l.position = p
 						node.add_child(l)
 					light_i += 1

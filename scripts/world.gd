@@ -6,6 +6,7 @@ const L := preload("res://scripts/proc/layout.gd")
 const Mats := preload("res://scripts/proc/materials.gd")
 const Atmosphere := preload("res://scripts/builders/atmosphere.gd")
 const Terrain := preload("res://scripts/builders/terrain.gd")
+const Boundary := preload("res://scripts/builders/boundary.gd")
 const Railway := preload("res://scripts/builders/railway.gd")
 const Izakaya := preload("res://scripts/builders/izakaya.gd")
 const TownBuilder := preload("res://scripts/builders/town.gd")
@@ -46,6 +47,7 @@ func _ready() -> void:
 	var t0 := Time.get_ticks_msec()
 	_timed("atmosphere", func() -> void: atmosphere = Atmosphere.build(self))
 	_timed("terrain", func() -> void: Terrain.build(self))
+	_timed("boundary", func() -> void: Boundary.new().build_boundary(self))
 	_timed("railway", func() -> void: Railway.build(self))
 	_timed("crossing", func() -> void:
 		crossing = Node3D.new()
@@ -70,8 +72,11 @@ func _ready() -> void:
 		add_child(train))
 	_timed("ambience", func() -> void: _ambience())
 	_timed("probes", func() -> void: _reflection_probes())
+	_timed("light_budget", func() -> void: _light_budget())
 	_apply_debug_flags()
 	_spawn_player()
+	if sakura:
+		sakura.call("bake_blossoms", self)
 	_settle_petals()
 	print("[SnowSakura] world built in %d ms %s" % [Time.get_ticks_msec() - t0, str(build_ms)])
 	if verify_mode:
@@ -80,6 +85,27 @@ func _ready() -> void:
 		v.name = "Verify"
 		add_child(v)
 		v.call("start", self)
+
+## Every local light fades out with distance, and only lights near the
+## camera render shadows. Shadowed street lamps are limited to the ones that
+## frame the crossing.
+func _light_budget() -> void:
+	var lights := find_children("*", "Light3D", true, false)
+	var shadowed := 0
+	for n in lights:
+		if n is DirectionalLight3D or n.name == "Headlight":
+			continue
+		var l := n as Light3D
+		l.distance_fade_enabled = true
+		l.distance_fade_begin = 38.0
+		l.distance_fade_length = 12.0
+		l.distance_fade_shadow = 18.0
+		if l is SpotLight3D and l.shadow_enabled and l.get_parent().name == "Streets":
+			var p := (l as Node3D).global_position
+			l.shadow_enabled = absf(p.z) < 24.0 and absf(p.x) < 10.0
+		if l.shadow_enabled:
+			shadowed += 1
+	print("[SnowSakura] light budget: %d local lights (distance-faded), %d with shadows" % [lights.size() - 1, shadowed])
 
 func _settle_petals() -> void:
 	await get_tree().physics_frame
@@ -101,6 +127,10 @@ func _apply_debug_flags() -> void:
 	if has_flag("--no-taa"): get_viewport().use_taa = false
 	if has_flag("--no-dof"): (atmosphere["attributes"] as CameraAttributesPractical).dof_blur_far_enabled = false
 	if has_flag("--no-fog"): env.fog_enabled = false
+	if has_flag("--no-shadows"):
+		for n in find_children("*", "Light3D", true, false):
+			(n as Light3D).shadow_enabled = false
+	if has_flag("--no-taa"): get_viewport().use_taa = false
 	if has_flag("--no-probes"):
 		for n in find_children("*", "ReflectionProbe", true, false):
 			n.queue_free()
@@ -121,7 +151,8 @@ func verify_shot_overrides(_shots: Array) -> Array:
 		{"name": "03_side_road", "pos": L.rail_to_world(-32.0, -10.6, 1.65), "look": L.rail_to_world(2.0, -14.5, 2.2)},
 	]
 	# building-to-building junction: frame the first fenced service gap on an alley row
-	var spots: Array = town.get_meta("gap_spots", []) if town else []
+	var spots: Array = (town.get_meta("gap_spots", []) if town else []).duplicate()
+	spots.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return (a["pos"] as Vector3).length() < (b["pos"] as Vector3).length())
 	var junction := {"name": "04_junction", "pos": L.rail_to_world(-24.0, 10.0, 1.6), "look": L.rail_to_world(-24.0, 13.6, 1.8)}
 	for sp: Dictionary in spots:
 		var pos: Vector3 = sp["pos"]
@@ -132,6 +163,8 @@ func verify_shot_overrides(_shots: Array) -> Array:
 	shots.append(junction)
 	shots.append({"name": "05_interior", "pos": iz * Vector3(3.9, 1.55, -1.2), "look": iz * Vector3(-0.8, 1.15, -4.6)})
 	shots.append({"name": "06_train", "pos": Vector3(-5.4, 1.65, 13.5), "look": L.rail_to_world(14.0, -1.9, 2.4)})
+	shots.append({"name": "07_wall_road_portal", "pos": Vector3(-2.5, 1.7, -42.0), "look": Vector3(1.0, 3.2, -64.0)})
+	shots.append({"name": "08_wall_rail_portal", "pos": L.rail_to_world(42.0, 5.6, 1.7), "look": L.rail_to_world(70.0, -1.0, 2.6)})
 	return shots
 
 ## Called by the verify harness as each QC camera is placed.

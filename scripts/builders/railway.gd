@@ -10,7 +10,9 @@ const Terrain := preload("res://scripts/builders/terrain.gd")
 const RAIL_SHADER := preload("res://shaders/rail.gdshader")
 
 const SLEEPER_SPACING := 0.62
-const MAST_SPACING := 48.0
+const MAST_SPACING := 38.0
+const MAST_END := 58.0       # last masts just inside the boundary wall
+const FENCE_END := 60.0
 
 static func build(root: Node3D) -> Node3D:
 	var rail := Node3D.new()
@@ -111,7 +113,7 @@ static func _fences(rail: Node3D) -> void:
 	var mat := Mats.surface("fence_green")
 	for zf: float in [-L.FENCE_Z, L.FENCE_Z]:
 		var gap := road_gap(zf, 0.6)
-		for seg in [Vector2(-L.RAIL_EXTENT + 20.0, gap.x), Vector2(gap.y, L.RAIL_EXTENT - 20.0)]:
+		for seg in [Vector2(-FENCE_END, gap.x), Vector2(gap.y, FENCE_END)]:
 			var s: Vector2 = seg
 			if s.y - s.x < 1.0:
 				continue
@@ -130,10 +132,10 @@ static func _fences(rail: Node3D) -> void:
 	var body := Terrain.static_body(rail, "FenceBody", "snow")
 	for zf: float in [-L.FENCE_Z, L.FENCE_Z]:
 		var gap := road_gap(zf, 0.6)
-		var a := (-L.RAIL_EXTENT + 20.0 + gap.x) * 0.5
-		var b := (gap.y + L.RAIL_EXTENT - 20.0) * 0.5
-		Terrain.add_box_collider(body, Transform3D(Basis(), Vector3(a, 0.8, zf)), Vector3(gap.x - (-L.RAIL_EXTENT + 20.0), 1.6, 0.1))
-		Terrain.add_box_collider(body, Transform3D(Basis(), Vector3(b, 0.8, zf)), Vector3(L.RAIL_EXTENT - 20.0 - gap.y, 1.6, 0.1))
+		var a := (-FENCE_END + gap.x) * 0.5
+		var b := (gap.y + FENCE_END) * 0.5
+		Terrain.add_box_collider(body, Transform3D(Basis(), Vector3(a, 0.8, zf)), Vector3(gap.x + FENCE_END, 1.6, 0.1))
+		Terrain.add_box_collider(body, Transform3D(Basis(), Vector3(b, 0.8, zf)), Vector3(FENCE_END - gap.y, 1.6, 0.1))
 
 static func _catenary(rail: Node3D) -> void:
 	var steel := MB.new()
@@ -143,10 +145,10 @@ static func _catenary(rail: Node3D) -> void:
 	var contact_h := L.RAIL_TOP + 5.1
 	var messenger_h := L.RAIL_TOP + 6.1
 	var xs: Array[float] = []
-	var x := -L.RAIL_EXTENT + 6.0
+	var x := -MAST_END
 	var g1 := road_gap(-mast_z, 1.5)
 	var g2 := road_gap(mast_z, 1.5)
-	while x < L.RAIL_EXTENT:
+	while x <= MAST_END:
 		var xx := x
 		if xx > minf(g1.x, g2.x) and xx < maxf(g1.y, g2.y):
 			xx = maxf(g1.y, g2.y) + 0.5
@@ -207,7 +209,7 @@ static func _signals(rail: Node3D) -> void:
 	var head := MB.new()
 	var lens_cols := [Color(1.0, 0.1, 0.05), Color(1.0, 0.65, 0.05), Color(0.1, 1.0, 0.55)]
 	var lit_index := 2
-	for cfg in [[-62.0, -1.9, -1.0], [62.0, 1.9, 1.0], [-150.0, -1.9, -1.0], [150.0, 1.9, 1.0]]:
+	for cfg in [[-56.0, -1.9, -1.0], [56.0, 1.9, 1.0]]:
 		var sx: float = cfg[0]
 		var zc: float = cfg[1]
 		var face: float = cfg[2]           # lenses face the approaching train (-x for +x trains)
@@ -232,7 +234,7 @@ static func _signals(rail: Node3D) -> void:
 				ol.light_color = col
 				ol.light_energy = 1.2
 				ol.omni_range = 4.0
-				ol.light_volumetric_fog_energy = 3.0
+				ol.light_volumetric_fog_energy = 0.8
 				ol.position = lp + Vector3(face * 0.3, 0, 0)
 				rail.add_child(ol)
 	post.to_instance(rail, Mats.surface("metal_galv", {"snow_threshold": 0.7}), "SignalPosts")

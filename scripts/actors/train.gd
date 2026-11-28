@@ -120,7 +120,8 @@ func _build_car(i: int) -> Node3D:
 		ol.light_energy = 0.9
 		ol.omni_range = 7.0
 		ol.omni_attenuation = 1.6
-		ol.light_volumetric_fog_energy = 0.6
+		ol.light_volumetric_fog_energy = 0.0
+		ol.light_specular = 0.1
 		ol.position = Vector3(lx, 1.6, 0)
 		car.add_child(ol)
 	return car
@@ -202,6 +203,8 @@ func _place_cars() -> void:
 	for i in N_CARS:
 		var cx := head_x - dir * (CAR_LEN * 0.5 + i * PITCH)
 		cars[i].position = Vector3(cx, BODY_Y, track_z)
+		# cars beyond the tunnel mouths are never visible: don't render them
+		cars[i].visible = running and absf(cx) < L.RAIL_EXTENT + CAR_LEN * 0.5
 
 ## Verify/photo hook: freeze the train mid-crossing with gates down.
 func force_pose(hx: float, direction: int) -> void:

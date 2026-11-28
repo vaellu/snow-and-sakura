@@ -49,7 +49,7 @@ static func build(root: Node3D) -> void:
 	_alleys(terrain)
 	_embankments(terrain)
 	_snowbanks(terrain)
-	_bounds(terrain)
+	# the map edge is the boundary wall (boundary.gd)
 
 # --------------------------------------------------------------------------
 static func ground_height(x: float, z: float) -> float:
@@ -59,7 +59,9 @@ static func ground_height(x: float, z: float) -> float:
 
 static func _ground(parent: Node3D) -> void:
 	var mb := MB.new()
-	mb.grid(Transform3D.IDENTITY, -150, -150, 150, 150, 150, 150, func(x: float, z: float) -> float: return ground_height(x, z))
+	# ground only exists inside the boundary wall (flat; snow detail is in the shader)
+	var e := L.MAP_WALL + 1.0
+	mb.grid(Transform3D.IDENTITY, -e, -e, e, e, 12, 12, func(_x: float, _z: float) -> float: return -0.02)
 	var mi := mb.to_instance(parent, Mats.surface("snow"), "SnowGround")
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var body := static_body(parent, "GroundBody", "snow")
@@ -80,7 +82,7 @@ static func mountain_height(x: float, z: float) -> float:
 
 static func _mountains(parent: Node3D) -> void:
 	var mb := MB.new()
-	mb.grid(Transform3D.IDENTITY, -1800, -1800, 1800, 1800, 140, 140, func(x: float, z: float) -> float: return mountain_height(x, z))
+	mb.grid(Transform3D.IDENTITY, -1800, -1800, 1800, 1800, 72, 72, func(x: float, z: float) -> float: return mountain_height(x, z))
 	var mi := mb.to_instance(parent, Mats.surface("mountain"), "Mountains")
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
@@ -89,7 +91,7 @@ static func _mountains(parent: Node3D) -> void:
 static func _road(parent: Node3D) -> void:
 	var mb := MB.new()
 	var h := L.ROAD_HALF
-	mb.grid(Transform3D.IDENTITY, -h, -70, h, 70, 16, 280, func(x: float, z: float) -> float: return L.road_surface(x, z))
+	mb.grid(Transform3D.IDENTITY, -h, -72, h, 72, 16, 288, func(x: float, z: float) -> float: return L.road_surface(x, z))
 	var mesh := mb.commit(Mats.asphalt())
 	var mi := MeshInstance3D.new()
 	mi.name = "MainRoad"
@@ -113,12 +115,12 @@ static func _sidewalks(parent: Node3D) -> void:
 			return L.road_surface(ax * sg, z) + L.CURB_H * L.curb_factor(ax * sg, z)
 		# curb stone top and sidewalk slabs (built on +x then mirrored by sign)
 		var xf := Transform3D(Basis.from_scale(Vector3(sg, 1, 1)), Vector3.ZERO)
-		curb.grid(xf, x0, -70, xc, 70, 1, nz, hfn)
-		top.grid(xf, xc, -70, x1, 70, 4, nz, hfn)
+		curb.grid(xf, x0, -72, xc, 72, 1, nz, hfn)
+		top.grid(xf, xc, -72, x1, 72, 4, nz, hfn)
 		# vertical curb face and outer face
 		for j in nz:
-			var za := lerpf(-70, 70, float(j) / nz)
-			var zb := lerpf(-70, 70, float(j + 1) / nz)
+			var za := lerpf(-72, 72, float(j) / nz)
+			var zb := lerpf(-72, 72, float(j + 1) / nz)
 			var ra := L.road_surface(x0 * sg, za)
 			var rb := L.road_surface(x0 * sg, zb)
 			var ta: float = hfn.call(x0 * sg, za)
@@ -181,10 +183,10 @@ static func _snowbanks(parent: Node3D) -> void:
 	rng.seed = 1234
 	for side: float in [-1.0, 1.0]:
 		var sg: float = side
-		var z := -68.0
-		while z < 68.0:
+		var z := -61.5
+		while z < 61.5:
 			var seg_len := rng.randf_range(4.0, 11.0)
-			var z_end := minf(z + seg_len, 68.0)
+			var z_end := minf(z + seg_len, 61.5)
 			# keep the crossing deck, its approach and alley mouths clear
 			var ok := true
 			for zz in [z, (z + z_end) * 0.5, z_end]:
@@ -268,8 +270,8 @@ static func _sidewalk_collision() -> ArrayMesh:
 		var sg: float = side
 		var fn := func(x: float, z: float) -> float: return sidewalk_collision_height(x * sg, z)
 		var xf := Transform3D(Basis.from_scale(Vector3(sg, 1, 1)), Vector3.ZERO)
-		mb.grid(xf, L.ROAD_HALF - CHAMFER - 0.05, -70, L.ROAD_HALF - CHAMFER, 70, 1, nz, fn)
-		mb.grid(xf, L.ROAD_HALF - CHAMFER, -70, L.ROAD_HALF, 70, 1, nz, fn)
-		mb.grid(xf, L.ROAD_HALF, -70, L.STREET_EDGE, 70, 4, nz, fn)
-		mb.grid(xf, L.STREET_EDGE, -70, L.STREET_EDGE + 0.22, 70, 1, nz, fn)
+		mb.grid(xf, L.ROAD_HALF - CHAMFER - 0.05, -72, L.ROAD_HALF - CHAMFER, 72, 1, nz, fn)
+		mb.grid(xf, L.ROAD_HALF - CHAMFER, -72, L.ROAD_HALF, 72, 1, nz, fn)
+		mb.grid(xf, L.ROAD_HALF, -72, L.STREET_EDGE, 72, 4, nz, fn)
+		mb.grid(xf, L.STREET_EDGE, -72, L.STREET_EDGE + 0.22, 72, 1, nz, fn)
 	return mb.commit()

@@ -20,6 +20,24 @@ void vertex() {
 	v_wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
+// Shelving wall used for the back and side walls of interior-mapped shops.
+vec3 shop_wall(vec2 q, vec2 size, vec3 light) {
+	vec2 nq = q / max(size, vec2(0.01));
+	float shelf_y = fract(nq.y * 4.5);
+	float shelf = step(0.86, shelf_y) * step(nq.y, 0.72) * step(0.12, nq.y);
+	float upright = step(abs(fract(q.x / 0.9) - 0.5), 0.03) * step(nq.y, 0.74);
+	vec2 cell = floor(vec2(q.x * 9.0, nq.y * 4.5));
+	vec3 prod = vec3(hash21(cell), hash21(cell + 3.1), hash21(cell + 7.7));
+	prod = mix(vec3(dot(prod, vec3(0.33))), prod, 0.45);
+	float pw = fract(q.x * 9.0);
+	float pmask = step(0.12, pw) * step(pw, 0.88) * step(0.15, shelf_y) * step(shelf_y, 0.8) * step(0.3, hash21(cell + 1.3));
+	pmask *= step(0.12, nq.y) * step(nq.y, 0.72);
+	vec3 c = light * (0.32 + 0.3 * smoothstep(0.3, 1.0, nq.y));
+	c = mix(c, c * (0.35 + prod * 0.9), pmask * 0.85);
+	c *= 1.0 - shelf * 0.5 - upright * 0.7;
+	return c;
+}
+
 void fragment() {
 	vec2 uv = UV;
 	vec2 sz = max(UV2, vec2(0.01));
@@ -51,24 +69,35 @@ void fragment() {
 		alb = vec3(0.75, 0.72, 0.65) * (1.0 - kumiko * 0.8);
 		rough = 0.85;
 	} else if (type < 0.75) {
-		// shop interior: fluorescent ceiling tubes, back-lit aisle, gondola
-		// shelves with small, muted products and dark gaps, a floor gradient
-		float ceiling = smoothstep(0.78, 1.0, n01.y);
-		float tubes = step(0.86, n01.y) * step(abs(fract(uv.x / 1.2) - 0.5), 0.36) * step(abs(n01.y - 0.93), 0.012);
-		vec3 base = light * (0.18 + 0.5 * ceiling + 0.25 * smoothstep(0.1, 0.7, n01.y));
-		base += light * tubes * 3.0;
-		float shelf_y = fract(n01.y * 4.5);
-		float shelf = step(0.86, shelf_y) * step(n01.y, 0.72) * step(0.12, n01.y);
-		float upright = step(abs(fract(uv.x / 0.9) - 0.5), 0.02) * step(n01.y, 0.74);
-		vec2 cell = floor(vec2(uv.x * 9.0, n01.y * 4.5));
-		vec3 prod = vec3(hash21(cell), hash21(cell + 3.1), hash21(cell + 7.7));
-		prod = mix(vec3(dot(prod, vec3(0.33))), prod, 0.45);           // muted packaging
-		float pw = fract(uv.x * 9.0);
-		float pmask = step(0.12, pw) * step(pw, 0.88) * step(0.15, shelf_y) * step(shelf_y, 0.8) * step(0.3, hash21(cell + 1.3));
-		pmask *= step(0.12, n01.y) * step(n01.y, 0.72);
-		base = mix(base, base * (0.35 + prod * 0.9), pmask * 0.85);
-		base *= 1.0 - shelf * 0.5 - upright * 0.7;
-		base *= mix(0.45, 1.0, smoothstep(0.0, 0.2, n01.y));         // dark floor
+		// Interior mapping: trace the view ray into a virtual 3.2 m deep room
+		// behind the pane and shade whichever surface it hits, so the shop
+		// shows real parallax depth (back shelves, side aisles, floor, ceiling).
+		float room_d = 3.2;
+		float room_h = sz.y + 0.5;
+		vec3 vdir = -VIEW;
+		float bsign = sign(dot(BINORMAL, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+		vec3 rd = normalize(vec3(dot(vdir, TANGENT), dot(vdir, BINORMAL) * bsign, dot(vdir, NORMAL)));
+		rd.z = min(rd.z, -0.05);
+		float tx = rd.x > 0.0 ? (sz.x - uv.x) / max(rd.x, 1e-4) : -uv.x / min(rd.x, -1e-4);
+		float ty = rd.y > 0.0 ? (room_h - uv.y) / max(rd.y, 1e-4) : -uv.y / min(rd.y, -1e-4);
+		float tz = -room_d / rd.z;
+		float t = min(min(tx, ty), tz);
+		vec3 h = vec3(uv, 0.0) + rd * t;
+		float depthf = clamp(-h.z / room_d, 0.0, 1.0);
+		vec3 base;
+		if (t == tz) {
+			base = shop_wall(h.xy, vec2(sz.x, room_h), light);
+		} else if (t == tx) {
+			base = shop_wall(vec2(-h.z + 0.37, h.y), vec2(room_d, room_h), light) * 0.8;
+		} else if (rd.y > 0.0) {
+			float tube = step(abs(fract(h.x / 1.2) - 0.5), 0.05);
+			base = light * (0.55 + 2.6 * tube);
+		} else {
+			vec2 tq = fract(vec2(h.x, -h.z) / 0.6);
+			float grout = step(min(min(tq.x, 1.0 - tq.x), min(tq.y, 1.0 - tq.y)), 0.03);
+			base = light * (0.22 + 0.06 * hash21(floor(vec2(h.x, -h.z) / 0.6))) * (1.0 - grout * 0.5);
+		}
+		base *= mix(1.0, 0.6, depthf);
 		// silhouettes of a couple of customers
 		float person = 0.0;
 		for (int i = 0; i < 2; i++) {

@@ -16,7 +16,7 @@ audio assets.
 |---|---|
 | ![Main crossing](docs/screenshots/01_crossing.jpg) | ![Sidewalk snow transition](docs/screenshots/02_sidewalk_snow.jpg) |
 | ![Parallel side road](docs/screenshots/03_side_road.jpg) | ![Building junction](docs/screenshots/04_junction.jpg) |
-| ![Izakaya interior](docs/screenshots/05_interior.jpg) | |
+| ![Izakaya interior](docs/screenshots/05_interior.jpg) | ![Rail tunnel portal in the boundary wall](docs/screenshots/08_wall_rail_portal.jpg) |
 
 *All screenshots are captured automatically by the `--verify` QC harness (see below).*
 
@@ -69,6 +69,11 @@ the project has no C# code.
 
 ## What's in the scene
 
+* **The boundary wall.**
+  * The map is cut off cleanly at a continuous *tsuiji-bei* wall around the 128 m × 128 m diorama. It has a dressed-stone base, an ochre earthen-plaster body with five white *sujibei* lines, and a snow-covered kawara coping.
+  * The railway and the main road leave through concrete tunnel portals with dark interiors. The rail tunnels are skewed to follow the track, so the train appears out of the darkness.
+  * Nothing exists outside the wall except the distant mountain silhouette.
+
 * **Level crossing (fumikiri).** A double-track narrow-gauge (1,067 mm) line crosses the main road at a 15° diagonal. Four warning posts have yellow/black striped poles, crossbucks, alternating red flashers that light the snow and fog, and directional arrow indicators that show which way the train is coming from. Gate arms lower slowly and rise with eased motion. The two-tone electronic bell is synthesized in real time.
 * **Railway.** Gravel ballast, about 1,700 instanced wooden sleepers with tie plates and spikes, extruded rails with a polished anisotropic running band and rusty webs, line-side fences, overhead catenary (masts, lattice beams, sagging messenger wire, zig-zag contact wire, droppers) and three-aspect block signals.
 * **Commuter train.** A 4-car stainless EMU in an original sky-blue and sakura-pink livery. It has lit passenger windows with seat-backs and silhouettes, an LED destination sign, a volumetric headlight beam, tail lamps, and a pantograph pressed against the wire. It runs on a timetable and alternates direction and track, keeping to the left as Japanese lines do.
@@ -108,6 +113,8 @@ scripts/
   builders/
     atmosphere.gd             WorldEnvironment (SDFGI, SSR, SSAO, SSIL, volumetric fog, glow,
                               ACES), twilight sun, height-fog FogVolume, reflection probes
+    boundary.gd               boundary wall (stone base, earthen plaster, kawara coping) +
+                              road/rail tunnel portals; the map ends here
     terrain.gd                ground, mountains, road + crossing hump, sidewalks, alleys,
                               snow banks, crossing embankments, world bounds
     railway.gd                ballast, MultiMesh sleepers, rails, fences, catenary, signals
@@ -134,7 +141,9 @@ shaders/
   rail.gdshader               anisotropic polished steel / rust
   window.gdshader             shoji, shop interiors, curtains, dark glass (vertex-colour coded)
   frost_glass.gdshader        screen-texture blur, ice crystals, condensation droplets
-  blossom.gdshader            procedural five-petal flower clusters (alpha-tested, backlit)
+  blossom_bake.gdshader       one-off GPU bake of the blossom-cluster atlas (canvas_item)
+  blossom_baked.gdshader      blossom cards sampling the baked atlas (alpha-tested, backlit)
+  blossom.gdshader            procedural fallback used until the atlas is baked / headless
   petal.gdshader              single petal, per-instance flutter/curl for falling particles
   lantern.gdshader            glowing washi with ribs and lacquered caps
   vending.gdshader            jidōhanbaiki display (products, buttons, panels)
@@ -153,7 +162,7 @@ shaders/
 * Batching:
   * MultiMesh: sleepers, fastenings, about 5,000 lattice slats, step bolts, hanami lanterns, blossom cards and fallen petals.
   * GPU particles: snow, petals and steam.
-* Typical frame: about 2,000 draw calls and 2.5 M primitives. About 95–120 fps at 1600×900 on an RTX 3080.
+* Typical frame: about 1,250 draw calls and 1.1 M primitives, using about 1.3 GB of VRAM. The release `.exe` averages **about 158 fps uncapped** at 1600×900 on an RTX 3080, about 6.3 ms of GPU time per frame. See *Performance* below.
 
 ### Snow shader
 `surface.gdshader` builds snow from two masks multiplied together:
@@ -189,6 +198,33 @@ Each surface also gets layered noise detail:
   * Snow banks collide on physics layer 2 only. Fallen petals and particles land on them, but the player can't snag on them.
   * The player also has a step-up solver for anything left: it probes ahead and searches lifts from 0.06 m up to 0.35 m.
 
+### Depth
+* **Parallax offset mapping.** Kawara ribs, stone pavers, sidewalk slabs, the wall's stone blocks, board grooves, straw and ballast are shifted along the view ray by their procedural height, and their grooves self-shadow.
+* **Interior mapping.** Shop windows trace the view ray into a virtual room 3.2 m deep. You see back shelving, side aisles, a tiled floor and fluorescent ceiling tubes, and they move with true parallax.
+* **Deep window reveals.** Concrete buildings have projecting jambs and lintels, snow-topped sills, and inset aluminium sashes.
+
+### Performance
+Measured with `--verify`, which runs uncapped on an RTX 3080 at 1600×900.
+
+| Change | Effect |
+|---|---|
+| Directional shadow distance cut from 190 m to 120 m (the wall bounds the view); 4096² atlases; filter quality 2 | Shadows cost about 3 ms less of the frame, and 650 fewer draw calls |
+| No shadows from blossom cards, lattice slats or small props; clutter is culled beyond 55 m | Fewer shadow-pass draws |
+| All 154 local lights fade out past 38–50 m; only 5 lights render shadows (the crossing lamps and one izakaya pendant) | Lighting cost down about 1 ms |
+| SDFGI uses 3 cascades at half resolution; SSIL is off (SDFGI already provides bounce light); SSAO is medium at half size; SSR uses 56 steps at low roughness quality; volumetric fog grid is 96×64 | Same look, lower cost |
+| Blossom flowers are baked once into a 1024² atlas on the GPU at startup, replacing per-pixel procedural flowers with a depth prepass | Foliage much cheaper |
+| Surface shader samples a single projection on axis-aligned faces instead of three triplanar samples, and the snow mask uses 3 octaves instead of 4 | Fewer texture fetches per pixel |
+| Noise maps shrunk from 1024² to 512², except the main detail map | VRAM down from 1.7 GB to 1.3 GB |
+| Everything outside the wall removed: ground, far track, far signals and outer buildings; mountain mesh 140² → 72² | Less geometry and less build time |
+
+Overall: about 100 fps before this pass, about 158 fps after (+55 %).
+
+### Light sources
+Fixtures never show up as glowing orbs:
+* The vending machines light the pavement with a flush, forward-facing spot. It has no fog halo, no area size and no specular highlight.
+* Shop, shoji, train-interior and hanami lights have little or no volumetric-fog contribution.
+* No point light uses an area size.
+
 ### Lighting standards
 `scripts/proc/lighting.gd` sets one palette for the whole map:
 * Streetlamps are 3200 K, and their energy is normalized by mount height, so the alleys and the main road receive the same illuminance.
@@ -211,7 +247,7 @@ corner shows the state, and `--sound` starts with sound on.
 
 `--verify` runs the build with full rendering and does the following:
 1. waits for SDFGI and the probes to converge;
-2. places a camera at **6 fixed shots**: the main crossing, a sidewalk snow-transition close-up, the parallel side road, a building-to-building junction, the izakaya interior, and the train passing with the gates down;
+2. places a camera at **8 fixed shots**: the main crossing, a sidewalk snow-transition close-up, the parallel side road, a building-to-building junction, the izakaya interior, the train passing with the gates down, and the road and rail tunnel portals in the boundary wall;
 3. saves PNGs plus draw-call, primitive and VRAM statistics to `./verify/` (next to the `.exe` when exported);
 4. runs the **navigation QC** (PASS/FAIL):
    * **Traversal.** The real player controller walks 3 routes, about 225 m in total. The routes go road → kerb → sidewalk, over the crossing deck and rails, along a zebra crossing into the alley, along both alleys, and over the izakaya threshold to the counter. A stall is any run of 10+ frames with under 35 % of the expected progress. Any stall or timed-out leg fails the test.
@@ -221,8 +257,9 @@ corner shows the state, and `--sound` starts with sound on.
 Extra QC flags:
 * `--shots=01,04` captures only those shots.
 * `--suffix=_x` appends a suffix to the screenshot names.
+* `--verify` disables vsync and reports per-shot frame time plus measured GPU and render-CPU time.
 * To isolate a rendering issue:
-  * `--no-sdfgi`, `--no-vfog`, `--no-ssr`, `--no-ssao`, `--no-ssil`, `--no-glow`
+  * `--no-sdfgi`, `--no-vfog`, `--no-ssr`, `--no-ssao`, `--no-ssil`, `--no-glow`, `--no-shadows`
   * `--no-taa`, `--no-dof`, `--no-fog`, `--no-fogvol`, `--no-probes`, `--no-lights`
 * `--skip-<system>` (for example `--skip-town`) leaves a world builder out.
 
@@ -242,5 +279,5 @@ One lesson from Gate 2 is that a single NaN texel ruins a reflection probe. Mip 
 
 ## Notes & limitations
 * The Japanese signage uses Windows system fonts (Yu Gothic / Yu Mincho, with Meiryo and MS fonts as fallbacks). On a system without Japanese fonts, the signs fall back to whatever font the OS supplies.
-* The world is a compact diorama of about 120 m × 120 m bounded by invisible walls. Beyond it are fog, fields and a procedural mountain ring.
+* The world is a compact diorama of 128 m × 128 m enclosed by the boundary wall. Beyond the wall there is only sky and a distant procedural mountain ring.
 * Everything (layout, buildings, trees) is seeded, so the town is the same on every launch.

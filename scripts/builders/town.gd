@@ -83,7 +83,7 @@ func _fits(xf: Transform3D, w: float, d: float, margin := 0.05) -> bool:
 			return false
 		if absf(L.rail_s(Vector3(p.x, 0, p.y))) < L.ALLEY_Z + L.ALLEY_HALF + 0.3:
 			return false
-		if maxf(absf(p.x), absf(p.y)) > 95.0:
+		if maxf(absf(p.x), absf(p.y)) > L.MAP_INNER:
 			return false
 	for other in footprints:
 		if L.rects_overlap(fp, other):
@@ -104,9 +104,9 @@ func _road_row_frame(sx: float) -> Transform3D:
 ## Place a continuous machinami along one facade line. Most lots are flush;
 ## an occasional narrow service gap is left (and later fenced off).
 func _place_row(frame: Transform3D, shop_chance: float, wide: bool) -> void:
-	var u := -66.0
+	var u := -64.0
 	var covered: Array[Vector2] = []
-	while u < 66.0:
+	while u < 64.0:
 		var shop := rng.randf() < shop_chance
 		var w: float
 		if wide:
@@ -138,7 +138,8 @@ func _road_rows() -> void:
 ## Is this world point in the (non-walkable) building zone and not already
 ## occupied by a building?
 func _in_building_zone(w: Vector3) -> bool:
-	return absf(w.x) > L.STREET_EDGE + 0.05 and absf(L.rail_s(w)) > L.ALLEY_Z + L.ALLEY_HALF + 0.35 and maxf(absf(w.x), absf(w.z)) < 64.5
+	# fences reach into the boundary wall so no slot is left between them
+	return absf(w.x) > L.STREET_EDGE + 0.05 and absf(L.rail_s(w)) > L.ALLEY_Z + L.ALLEY_HALF + 0.35 and maxf(absf(w.x), absf(w.z)) < L.MAP_WALL - 0.2
 
 func _free_building_zone(w: Vector3) -> bool:
 	if not _in_building_zone(w):
@@ -170,13 +171,13 @@ func _fence_rows() -> void:
 		var sorted: Array[Vector2] = covered.duplicate()
 		sorted.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
 		var gaps: Array[Vector2] = []
-		var cur := -64.5
+		var cur := -66.0
 		for c: Vector2 in sorted:
 			if c.x > cur + 0.02:
 				gaps.append(Vector2(cur, c.x))
 			cur = maxf(cur, c.y)
-		if cur < 64.5:
-			gaps.append(Vector2(cur, 64.5))
+		if cur < 66.0:
+			gaps.append(Vector2(cur, 66.0))
 		for g in gaps:
 			var narrow := g.y - g.x < 0.85
 			var v := -0.32 if narrow else -0.08
@@ -252,17 +253,17 @@ func _blockers() -> void:
 	var inv := L.rail_xform().affine_inverse()
 	for row: Dictionary in rows:
 		var frame: Transform3D = row["frame"]
-		var t := -64.5
+		var t := -66.0
 		var run_start := INF
-		while t <= 64.6:
+		while t <= 66.1:
 			var wp := frame * Vector3(t, 0, -0.7)
 			var lp := inv * wp
-			var ok := absf(wp.x) > L.STREET_EDGE + 0.25 and absf(L.rail_s(wp)) > L.ALLEY_Z + L.ALLEY_HALF + 0.3 and maxf(absf(wp.x), absf(wp.z)) < 64.5
+			var ok := absf(wp.x) > L.STREET_EDGE + 0.25 and absf(L.rail_s(wp)) > L.ALLEY_Z + L.ALLEY_HALF + 0.3 and maxf(absf(wp.x), absf(wp.z)) < L.MAP_WALL - 0.2
 			if lp.z < -L.ROW_NEAR + 1.0 and lp.z > -L.ROW_NEAR - 9.0 and lp.x > 3.6 and lp.x < 14.2:
 				ok = false     # the izakaya provides its own walls and entrance
 			if ok and run_start == INF:
 				run_start = t
-			if (not ok or t + 0.2 > 64.6) and run_start != INF:
+			if (not ok or t + 0.2 > 66.1) and run_start != INF:
 				var blen := t - run_start
 				if blen > 0.2:
 					var cs := CollisionShape3D.new()
@@ -279,8 +280,8 @@ func _back_rows() -> void:
 	var rx := L.rail_xform()
 	# second row behind the alley houses
 	for zs: float in [-1.0, 1.0]:
-		var x := -70.0
-		while x < 70.0:
+		var x := -66.0
+		while x < 66.0:
 			var w := rng.randf_range(6.0, 11.0)
 			var d := rng.randf_range(8.0, 11.0)
 			var local := Transform3D(Basis(Vector3.UP, PI if zs > 0.0 else 0.0), Vector3(x + w * 0.5, 0, zs * (L.ROW_FAR + 1.6)))
@@ -295,8 +296,8 @@ func _back_rows() -> void:
 				x += 1.0
 	# behind the main-road rows
 	for sx: float in [-1.0, 1.0]:
-		var z := -70.0
-		while z < 70.0:
+		var z := -64.0
+		while z < 64.0:
 			var w := rng.randf_range(7.0, 12.0)
 			var d := rng.randf_range(8.0, 12.0)
 			var xf := Transform3D(Basis(Vector3.UP, -sx * PI * 0.5), Vector3(sx * 18.5, 0, z + w * 0.5))
@@ -333,7 +334,13 @@ func _end(w: float, d: float, h: float, collide := true) -> void:
 			material = Mats.surface(mat.substr(1).get_slice("|", 0), {"snow_threshold": float(mat.get_slice("|", 1))} if mat.contains("|") else {})
 		else:
 			material = Mats.surface(mat)
-		mb.to_instance(_b, material, mat)
+		var mi := mb.to_instance(_b, material, mat)
+		# street clutter: no shadow casting and culled once it's small on screen
+		if mat.begins_with("@vertex_paint") or mat == "metal_galv" or mat == "metal_dark":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = 55.0
+			mi.visibility_range_end_margin = 6.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	if not _win.is_empty():
 		var wmi := _win.to_instance(_b, Props.window_material(), "Windows", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		wmi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
@@ -453,8 +460,8 @@ func _machiya(xf: Transform3D, w: float, d: float, detailed: bool) -> void:
 			spill.light_energy = Lighting.SHOJI_SPILL_ENERGY * clampf(lit.get_luminance() * 1.6, 0.4, 1.0)
 			spill.omni_range = 3.6
 			spill.omni_attenuation = 1.4
-			spill.light_volumetric_fog_energy = 0.8
-			spill.light_specular = 0.3
+			spill.light_volumetric_fog_energy = 0.0
+			spill.light_specular = 0.1
 			spill.position = Vector3((sp.x + sp.y) * 0.5, 1.2, 0.7)
 			_b.add_child(spill)
 		# vertical kōshi slats (instanced)
@@ -574,7 +581,8 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 		ol.light_energy = Lighting.SHOP_SPILL_ENERGY
 		ol.omni_range = 5.5
 		ol.omni_attenuation = 1.5
-		ol.light_volumetric_fog_energy = 1.2
+		ol.light_volumetric_fog_energy = 0.0
+		ol.light_specular = 0.15
 		ol.position = Vector3(0, 2.0, 0.9)
 		_b.add_child(ol)
 		interior_lights += 1
@@ -630,7 +638,7 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 			var lc := _light_color()
 			var ty := 0.05 if lc.r == 0.0 else (0.9 if rng.randf() < 0.55 else 0.3)
 			_window(Vector3(cxw, fy + 1.45, -0.07), ww, 1.35, lc, ty)
-			_m("metal_galv").box_minmax(Transform3D.IDENTITY, Vector3(cxw - ww * 0.5 - 0.05, fy + 0.72, -0.12), Vector3(cxw + ww * 0.5 + 0.05, fy + 0.77, 0.04))
+			_reveal(cxw, fy + 1.45, ww, 1.35, tint)
 			if detailed and not balcony and rng.randf() < 0.35:
 				Props.ac_unit(_m("@vertex_paint|0.6"), Transform3D(Basis(), Vector3(cxw + ww * 0.5 + 0.55, fy + 0.4, 0.3)))
 		if balcony:
@@ -659,6 +667,20 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 
 # ==========================================================================
 ## Small street-level details: meters, pipes, plants, bicycles.
+## Deep window surround: jambs and lintel stand proud of the wall so the
+## glass reads as recessed; a projecting sill catches a strip of snow.
+func _reveal(cx: float, cy: float, w: float, h: float, tint: Color) -> void:
+	var fr := _m("concrete")
+	var t := 0.11
+	fr.box_minmax(Transform3D.IDENTITY, Vector3(cx - w * 0.5 - t, cy - h * 0.5, -0.12), Vector3(cx - w * 0.5, cy + h * 0.5 + t, 0.07), tint * 0.95)
+	fr.box_minmax(Transform3D.IDENTITY, Vector3(cx + w * 0.5, cy - h * 0.5, -0.12), Vector3(cx + w * 0.5 + t, cy + h * 0.5 + t, 0.07), tint * 0.95)
+	fr.box_minmax(Transform3D.IDENTITY, Vector3(cx - w * 0.5 - t, cy + h * 0.5, -0.12), Vector3(cx + w * 0.5 + t, cy + h * 0.5 + t, 0.09), tint * 0.9)
+	fr.box_minmax(Transform3D.IDENTITY, Vector3(cx - w * 0.5 - t - 0.04, cy - h * 0.5 - 0.08, -0.12), Vector3(cx + w * 0.5 + t + 0.04, cy - h * 0.5, 0.16), tint * 0.85)
+	_m("snow").box_minmax(Transform3D.IDENTITY, Vector3(cx - w * 0.5 - t, cy - h * 0.5, 0.0), Vector3(cx + w * 0.5 + t, cy - h * 0.5 + 0.035, 0.15), Color.WHITE, true)
+	# aluminium sash frame inset in the reveal
+	_m("metal_galv").box_minmax(Transform3D.IDENTITY, Vector3(cx - w * 0.5, cy - h * 0.5, -0.09), Vector3(cx + w * 0.5, cy - h * 0.5 + 0.04, -0.03))
+	_m("metal_galv").box_minmax(Transform3D.IDENTITY, Vector3(cx - 0.02, cy - h * 0.5, -0.09), Vector3(cx + 0.02, cy + h * 0.5, -0.04))
+
 ## Height of the walkable surface under a building-local point, so street
 ## clutter stands on the kerb / sidewalk / pavers instead of sinking into it.
 func _ground_local(lp: Vector3) -> float:
@@ -748,11 +770,15 @@ func _bonsai_shelf(lp: Vector3) -> void:
 func _straw_shrub(lp: Vector3) -> void:
 	# fuyugakoi: shrub wrapped in a straw cone for winter, tied with rope bands
 	lp.y = _ground_local(lp)
-	var straw := _m("@vertex_paint|0.4")
+	var straw := _m("@straw|0.4")
 	var prof := PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.32, 0.0), Vector2(0.34, 0.15), Vector2(0.26, 0.6), Vector2(0.12, 1.0), Vector2(0.03, 1.25), Vector2(0.0, 1.3)])
-	straw.lathe(Transform3D(Basis(), lp), prof, 14, Color(0.62, 0.5, 0.28))
-	for by: float in [0.3, 0.65]:
-		straw.cylinder(Transform3D(Basis(), lp + Vector3(0, by, 0)), 0.33 - by * 0.2, 0.32 - by * 0.2, 0.04, 14, Color(0.2, 0.15, 0.1), false, false)
+	straw.lathe(Transform3D(Basis(), lp), prof, 14, Color(1, 1, 1))
+	# rope bands and the topknot
+	var rope := _m("@vertex_paint|0.5")
+	for by: float in [0.3, 0.68]:
+		var rr := lerpf(0.33, 0.12, by / 1.0) + 0.012
+		rope.cylinder(Transform3D(Basis(), lp + Vector3(0, by, 0)), rr, rr - 0.01, 0.035, 14, Color(0.22, 0.15, 0.09), false, false)
+	rope.cylinder(Transform3D(Basis(), lp + Vector3(0, 1.22, 0)), 0.05, 0.02, 0.2, 8, Color(0.55, 0.42, 0.22))
 
 # ==========================================================================
 func _lattice_multimesh() -> void:
@@ -773,4 +799,5 @@ func _lattice_multimesh() -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = pair[3]
 		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		town.add_child(mmi)

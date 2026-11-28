@@ -151,8 +151,8 @@ func _build_unit(base: Vector3, sx: float, ss: float, pole_mat: ShaderMaterial, 
 		ol.light_energy = 0.0
 		ol.omni_range = 7.0
 		ol.omni_attenuation = 1.4
-		ol.light_volumetric_fog_energy = 2.5
-		ol.light_size = 0.12
+		ol.light_volumetric_fog_energy = 1.0
+		ol.light_size = 0.0
 		ol.position = Vector3(lx, lamp_h, 0.32 * ss)
 		ol.shadow_enabled = false
 		unit.add_child(ol)

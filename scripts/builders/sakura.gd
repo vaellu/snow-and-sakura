@@ -21,6 +21,42 @@ var crown_center := Vector3.ZERO
 var tree_count := 0
 var canopy_points: Array[Vector3] = []   # world positions (petal emitters)
 var ground_petals: Array[Transform3D] = []
+var card_instances: Array[MultiMeshInstance3D] = []
+
+const BLOSSOM_BAKE := preload("res://shaders/blossom_bake.gdshader")
+const BLOSSOM_BAKED := preload("res://shaders/blossom_baked.gdshader")
+
+## Render the flower atlas once on the GPU, then switch every crown to the
+## cheap textured card shader. Falls back to the procedural shader when no
+## renderer is available (headless).
+func bake_blossoms(host: Node) -> void:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1024, 1024)
+	vp.transparent_bg = true
+	vp.disable_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var rect := ColorRect.new()
+	rect.size = Vector2(1024, 1024)
+	var m := ShaderMaterial.new()
+	m.shader = BLOSSOM_BAKE
+	rect.material = m
+	vp.add_child(rect)
+	host.add_child(vp)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var img := vp.get_texture().get_image()
+	vp.queue_free()
+	if img == null or img.is_empty():
+		return
+	img.convert(Image.FORMAT_RGBA8)
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	var mat := ShaderMaterial.new()
+	mat.shader = BLOSSOM_BAKED
+	mat.set_shader_parameter("atlas", tex)
+	for mmi in card_instances:
+		mmi.material_override = mat
+	print("[Sakura] blossom atlas baked (1024x1024) -> %d crowns switched to textured cards" % card_instances.size())
 
 static func blossom_material() -> ShaderMaterial:
 	return Mats.shader_mat("__blossom", BLOSSOM, {})
@@ -36,8 +72,8 @@ func build_trees(root: Node3D) -> Node3D:
 	var rx := L.rail_xform()
 	# (rail x, side) pairs along both sides of the tracks
 	var spots := [
-		[-50.0, 1.0], [-37.0, 1.0], [-24.0, 1.0], [17.0, 1.0], [30.0, 1.0], [44.0, 1.0], [57.0, 1.0],
-		[-56.0, -1.0], [-43.0, -1.0], [-30.0, -1.0], [-17.5, -1.0], [24.0, -1.0], [37.0, -1.0], [50.0, -1.0],
+		[-50.0, 1.0], [-37.0, 1.0], [-24.0, 1.0], [17.0, 1.0], [30.0, 1.0], [42.0, 1.0], [52.0, 1.0],
+		[-52.0, -1.0], [-41.0, -1.0], [-30.0, -1.0], [-17.5, -1.0], [24.0, -1.0], [37.0, -1.0], [50.0, -1.0],
 	]
 	for sp in spots:
 		var xr: float = sp[0] + rng.randf_range(-1.5, 1.5)
@@ -83,8 +119,9 @@ func _tree(parent: Node3D, frame: Transform3D, base: Vector3, lean_dir: Vector3,
 	mmi.name = "BlossomCardsMM"
 	mmi.multimesh = mm
 	mmi.material_override = blossom_material()
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	t.add_child(mmi)
+	card_instances.append(mmi)
 	_total_cards += cards.size()
 	# remember crown sample points (world) for petal emitters, and drop petals
 	var cw := frame * crown_center
@@ -234,6 +271,7 @@ func place_fallen_petals(space: PhysicsDirectSpaceState3D, parent: Node3D) -> in
 		if rng.randf() < 0.6:
 			x = signf(rng.randf() - 0.5) * rng.randf_range(2.6, 4.4)
 		samples.append(Vector3(x, 0, rng.randf_range(-22.0, 22.0)))
+	samples = samples.filter(func(v: Vector3) -> bool: return maxf(absf(v.x), absf(v.z)) < L.MAP_INNER)
 	for sp in samples:
 		q.from = Vector3(sp.x, 14.0, sp.z)
 		q.to = Vector3(sp.x, -1.0, sp.z)

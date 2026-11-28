@@ -105,8 +105,9 @@ static func lantern(parent: Node3D, pos: Vector3, paper: Color, with_light := tr
 		l.light_energy = light_energy
 		l.omni_range = 5.5
 		l.omni_attenuation = 1.3
-		l.light_volumetric_fog_energy = 1.6
-		l.light_size = 0.2
+		l.light_volumetric_fog_energy = 0.35
+		l.light_size = 0.0
+		l.light_specular = 0.4
 		l.position = Vector3(0, -0.05, 0)
 		n.add_child(l)
 	return n
@@ -149,15 +150,22 @@ static func vending_machine(parent: Node3D, xf: Transform3D, color_index: int, s
 	var fm := front.to_instance(n, Mats.shader_mat("__vending%d" % (int(seed) % 4), VENDING, {"glow": 0.9, "seed": float(int(seed) % 4) * 3.7, "detail_tex": Mats.detail()}), "Front")
 	# mesh UV is metres from bottom-left (0..1 x 0..1.83): matches the shader layout
 	fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var l := OmniLight3D.new()
+	# The display's glow is cast as a wide, forward-facing spot that sits flush
+	# with the panel: it lights the snow and pavement in front, but has no fog
+	# halo, no specular highlight and no area size, so no glowing "ball" can
+	# appear in the machine or behind it.
+	var l := SpotLight3D.new()
+	l.name = "DisplaySpill"
 	l.light_color = Color(0.78, 0.88, 1.0)
-	l.light_energy = 0.55
-	l.omni_range = 4.0
-	l.omni_attenuation = 1.2
-	l.light_volumetric_fog_energy = 1.1
-	l.light_size = 0.3
-	l.light_specular = 0.08
-	l.position = Vector3(0, 1.1, 0.95)
+	l.light_energy = 0.9
+	l.spot_range = 4.5
+	l.spot_angle = 72.0
+	l.spot_angle_attenuation = 1.6
+	l.light_volumetric_fog_energy = 0.0
+	l.light_size = 0.0
+	l.light_specular = 0.0
+	l.position = Vector3(0, 1.25, 0.08)
+	l.rotation = Vector3(-0.55, PI, 0)
 	n.add_child(l)
 	var sb := StaticBody3D.new()
 	sb.set_meta("surface", "asphalt")

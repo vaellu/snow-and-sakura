@@ -23,7 +23,9 @@ const ROAD_HALF := 4.0
 const SIDEWALK_W := 2.4
 const CURB_H := 0.15
 const STREET_EDGE := ROAD_HALF + SIDEWALK_W   # world |x| where buildings may start
-const RAIL_EXTENT := 260.0              # how far tracks extend each way
+const RAIL_EXTENT := 92.0               # tracks run into the boundary tunnels
+const MAP_WALL := 64.0                  # boundary wall centreline (|x|, |z|)
+const MAP_INNER := 62.6                 # nothing may be built beyond this
 const TRAIN_SPEED := 15.0
 
 static func rail_basis() -> Basis:

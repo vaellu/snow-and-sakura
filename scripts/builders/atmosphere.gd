@@ -32,7 +32,7 @@ static func build(root: Node3D) -> Dictionary:
 	env.tonemap_white = 6.0
 
 	env.ssr_enabled = true
-	env.ssr_max_steps = 96
+	env.ssr_max_steps = 56
 	env.ssr_fade_in = 0.12
 	env.ssr_fade_out = 2.5
 	env.ssr_depth_tolerance = 0.25
@@ -44,15 +44,17 @@ static func build(root: Node3D) -> Dictionary:
 	env.ssao_detail = 0.6
 	env.ssao_light_affect = 0.15
 
-	env.ssil_enabled = true
+	# SSIL disabled: SDFGI already provides the bounce light at a fraction of the cost
+	env.ssil_enabled = false
 	env.ssil_radius = 4.0
 	env.ssil_intensity = 0.8
 
 	env.sdfgi_enabled = true
 	env.sdfgi_use_occlusion = true
 	env.sdfgi_read_sky_light = true
-	env.sdfgi_cascades = 4
-	env.sdfgi_min_cell_size = 0.18
+	# 3 cascades cover the walled 128 m map completely
+	env.sdfgi_cascades = 3
+	env.sdfgi_min_cell_size = 0.2
 	env.sdfgi_bounce_feedback = 0.55
 	env.sdfgi_energy = 1.1
 	env.sdfgi_normal_bias = 1.1
@@ -90,7 +92,7 @@ static func build(root: Node3D) -> Dictionary:
 	env.volumetric_fog_emission = Color(0.01, 0.012, 0.025)
 	env.volumetric_fog_emission_energy = 1.0
 	env.volumetric_fog_anisotropy = 0.45
-	env.volumetric_fog_length = 90.0
+	env.volumetric_fog_length = 72.0
 	env.volumetric_fog_detail_spread = 2.0
 	env.volumetric_fog_gi_inject = 0.6
 	env.volumetric_fog_ambient_inject = 0.25
@@ -129,10 +131,10 @@ static func build(root: Node3D) -> Dictionary:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	# the diorama spans ~130 m corner to corner from any standing point: keep
 	# the whole map inside the cascades and fade gently instead of cutting off
-	sun.directional_shadow_max_distance = 190.0
-	sun.directional_shadow_split_1 = 0.05
-	sun.directional_shadow_split_2 = 0.15
-	sun.directional_shadow_split_3 = 0.4
+	sun.directional_shadow_max_distance = 120.0
+	sun.directional_shadow_split_1 = 0.07
+	sun.directional_shadow_split_2 = 0.2
+	sun.directional_shadow_split_3 = 0.5
 	sun.directional_shadow_fade_start = 0.8
 	sun.directional_shadow_blend_splits = true
 	sun.directional_shadow_pancake_size = 30.0
@@ -144,7 +146,7 @@ static func build(root: Node3D) -> Dictionary:
 	var fv := FogVolume.new()
 	fv.name = "HeightMist"
 	fv.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
-	fv.size = Vector3(260, 24, 260)
+	fv.size = Vector3(136, 24, 136)
 	fv.position = Vector3(0, 10, 0)
 	var fm := ShaderMaterial.new()
 	fm.shader = FOG

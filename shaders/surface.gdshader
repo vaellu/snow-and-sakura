@@ -42,6 +42,8 @@ uniform float grime : hint_range(0.0, 1.0) = 0.3;
 uniform vec3 emission_color : source_color = vec3(0.0);
 uniform float emission_energy = 0.0;
 uniform float vertex_color_amount : hint_range(0.0, 1.0) = 1.0;
+// parallax offset depth (metres) for tiles, ribs, pavers, board grooves
+uniform float parallax_depth = 0.0;
 
 varying vec3 v_wpos;
 varying vec3 v_wnrm;
@@ -55,10 +57,25 @@ float hash31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return
 vec3 tri_w(vec3 n) { vec3 w = n * n; w *= w; return w / (w.x + w.y + w.z + 1e-5); }
 
 float tri_sample(sampler2D t, vec3 p, vec3 w) {
+	if (w.y > 0.9) { return texture(t, p.xz).r; }
+	if (w.x > 0.9) { return texture(t, p.zy).r; }
+	if (w.z > 0.9) { return texture(t, p.xy).r; }
 	return texture(t, p.zy).r * w.x + texture(t, p.xz).r * w.y + texture(t, p.xy).r * w.z;
 }
 
 vec3 tri_normal(sampler2D t, vec3 p, vec3 n, vec3 w, float s) {
+	if (w.y > 0.9) {
+		vec3 ty = texture(t, p.xz).xyz * 2.0 - 1.0;
+		return normalize(vec3(n.x + ty.x * s, n.y, n.z + ty.y * s));
+	}
+	if (w.x > 0.9) {
+		vec3 tx = texture(t, p.zy).xyz * 2.0 - 1.0;
+		return normalize(vec3(n.x, n.y + tx.y * s, n.z + tx.x * s));
+	}
+	if (w.z > 0.9) {
+		vec3 tz = texture(t, p.xy).xyz * 2.0 - 1.0;
+		return normalize(vec3(n.x + tz.x * s, n.y + tz.y * s, n.z));
+	}
 	vec3 tx = texture(t, p.zy).xyz * 2.0 - 1.0;
 	vec3 ty = texture(t, p.xz).xyz * 2.0 - 1.0;
 	vec3 tz = texture(t, p.xy).xyz * 2.0 - 1.0;
@@ -66,6 +83,37 @@ vec3 tri_normal(sampler2D t, vec3 p, vec3 n, vec3 w, float s) {
 	vec3 ny = vec3(n.x + ty.x * s, n.y, n.z + ty.y * s);
 	vec3 nz = vec3(n.x + tz.x * s, n.y + tz.y * s, n.z);
 	return normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+
+// height (0 = deepest groove, 1 = top surface) of the procedural pattern
+float pattern_height(vec3 o, vec3 n, float d) {
+	bool vf = abs(n.y) < 0.5;
+	float hc = abs(n.x) > abs(n.z) ? o.z : o.x;
+	if (pattern == 3) {
+		float f = fract(o.x / pattern_size);
+		float course = fract(abs(o.z) / (pattern_size * 0.9));
+		return (0.5 + 0.5 * sin(f * 6.28318)) * (0.6 + 0.4 * smoothstep(0.0, 0.2, course));
+	}
+	if (pattern == 4) {
+		vec2 c = (vf ? vec2(hc, o.y) : o.xz) / pattern_size;
+		vec2 f = fract(c);
+		return smoothstep(0.0, 0.05, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y))) * (0.85 + 0.15 * d);
+	}
+	if (pattern == 5) {
+		float row = floor(o.z / pattern_size);
+		float x = o.x / (pattern_size * 1.6) + hash11(row) * 7.0;
+		vec2 f = vec2(fract(x), fract(o.z / pattern_size));
+		float line = min(min(f.x, 1.0 - f.x) * 1.6, min(f.y, 1.0 - f.y));
+		return smoothstep(0.0, 0.1, line) * (0.8 + 0.2 * d);
+	}
+	if (pattern == 1) {
+		float f = fract((vf ? hc : o.x) / pattern_size);
+		return smoothstep(0.0, 0.06, f) * smoothstep(1.0, 0.94, f);
+	}
+	if (pattern == 2) {
+		return smoothstep(0.0, 0.25, fract(o.y / pattern_size));
+	}
+	return d;
 }
 
 void vertex() {
@@ -78,7 +126,26 @@ void vertex() {
 void fragment() {
 	vec3 n = normalize(v_onrm + vec3(0.0, 1e-5, 0.0));
 	vec3 w = tri_w(n);
-	vec3 p = v_opos * tex_scale;
+	vec3 op = v_opos;
+	float par_h = 1.0;
+	if (parallax_depth > 0.0) {
+		// one-step parallax offset along the dominant projection plane
+		vec3 vw = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
+		vec3 vo = normalize(transpose(mat3(MODEL_MATRIX)) * vw);
+		float d0 = tri_sample(detail_tex, v_opos * tex_scale, w);
+		par_h = pattern_height(v_opos, n, d0);
+		vec3 shift;
+		if (w.y >= w.x && w.y >= w.z) {
+			shift = vec3(vo.x, 0.0, vo.z) / max(abs(vo.y), 0.3);
+		} else if (w.x >= w.z) {
+			shift = vec3(0.0, vo.y, vo.z) / max(abs(vo.x), 0.3);
+		} else {
+			shift = vec3(vo.x, vo.y, 0.0) / max(abs(vo.z), 0.3);
+		}
+		op = v_opos - shift * (1.0 - par_h) * parallax_depth;
+		par_h = pattern_height(op, n, d0);
+	}
+	vec3 p = op * tex_scale;
 	float d = tri_sample(detail_tex, p, w);
 	float lo = 0.5 - detail_contrast * 0.5;
 	float hi = 0.5 + detail_contrast * 0.5 + 0.001;
@@ -89,21 +156,21 @@ void fragment() {
 	float porosity = 1.0;
 	vec3 onrm = tri_normal(normal_tex, p, n, w, normal_strength);
 	// micro relief (stucco, concrete pores, tile glaze ripple)
-	onrm = tri_normal(micro_normal_tex, v_opos * micro_scale, onrm, w, micro_normal_strength);
+	onrm = tri_normal(micro_normal_tex, op * micro_scale, onrm, w, micro_normal_strength);
 
-	float hcoord = abs(n.x) > abs(n.z) ? v_opos.z : v_opos.x;
+	float hcoord = abs(n.x) > abs(n.z) ? op.z : op.x;
 	vec3 haxis = abs(n.x) > abs(n.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
 	bool vertical_face = abs(n.y) < 0.5;
 
 	if (pattern == 1) {
 		// vertical boards with directional grain (normal follows the grain)
-		float c = vertical_face ? hcoord : v_opos.x;
+		float c = vertical_face ? hcoord : op.x;
 		float id = floor(c / pattern_size);
 		float f = fract(c / pattern_size);
-		vec2 guv = vec2(c * 2.5 + hash11(id) * 17.0, v_opos.y * 0.12 + v_opos.z * 0.12);
+		vec2 guv = vec2(c * 2.5 + hash11(id) * 17.0, op.y * 0.12 + op.z * 0.12);
 		float grain = texture(detail_tex, guv).r;
 		float grain_dx = texture(detail_tex, guv + vec2(0.004, 0.0)).r - grain;
-		float rings = texture(micro_tex, vec2(c * 3.0 + id * 3.1, v_opos.y * 0.05)).r;
+		float rings = texture(micro_tex, vec2(c * 3.0 + id * 3.1, op.y * 0.05)).r;
 		base = mix(albedo_b, albedo, grain) * (0.8 + 0.4 * hash11(id + 0.5));
 		base *= 0.82 + 0.36 * rings;
 		float gap = smoothstep(0.0, 0.05, f) * smoothstep(1.0, 0.95, f);
@@ -113,33 +180,33 @@ void fragment() {
 			onrm = normalize(onrm);
 		}
 	} else if (pattern == 2) {
-		float f = fract(v_opos.y / pattern_size);
-		float id = floor(v_opos.y / pattern_size);
-		float grain = texture(detail_tex, vec2(hcoord * 0.15, v_opos.y * 3.0 + id)).r;
+		float f = fract(op.y / pattern_size);
+		float id = floor(op.y / pattern_size);
+		float grain = texture(detail_tex, vec2(hcoord * 0.15, op.y * 3.0 + id)).r;
 		base = mix(albedo_b, albedo, grain) * (0.85 + 0.3 * hash11(id));
 		ao *= 0.55 + 0.45 * smoothstep(0.0, 0.22, f);
 		onrm.y -= (1.0 - smoothstep(0.0, 0.2, f)) * 0.4 * float(vertical_face);
 		onrm = normalize(onrm);
 	} else if (pattern == 3) {
 		// kawara: barrel ribs down the slope, overlapping courses, glaze variation
-		float rib = v_opos.x / pattern_size;
+		float rib = op.x / pattern_size;
 		float f = fract(rib);
 		float prof = sin(f * 6.28318);
 		float course_len = pattern_size * 0.9;
-		float course = fract(abs(v_opos.z) / course_len);
-		float tid = hash21(vec2(floor(rib), floor(abs(v_opos.z) / course_len)));
+		float course = fract(abs(op.z) / course_len);
+		float tid = hash21(vec2(floor(rib), floor(abs(op.z) / course_len)));
 		base = mix(albedo_b, albedo, 0.5 + 0.5 * prof) * (0.82 + 0.36 * tid);
 		ao *= (0.62 + 0.38 * (0.5 + 0.5 * prof)) * (0.55 + 0.45 * smoothstep(0.0, 0.18, course));
 		rough = mix(rough, rough * 0.7, tid);
 		if (n.y > 0.2) {
 			onrm.x += cos(f * 6.28318) * 0.55;
-			onrm.z += (1.0 - smoothstep(0.0, 0.12, course)) * 0.5 * sign(v_opos.z);
+			onrm.z += (1.0 - smoothstep(0.0, 0.12, course)) * 0.5 * sign(op.z);
 			onrm = normalize(onrm);
 		}
 		snow_bias -= prof * 0.12;
 		porosity = 0.4;
 	} else if (pattern == 4) {
-		vec2 c = (vertical_face ? vec2(hcoord, v_opos.y) : v_opos.xz) / pattern_size;
+		vec2 c = (vertical_face ? vec2(hcoord, op.y) : op.xz) / pattern_size;
 		vec2 f = fract(c);
 		vec2 id = floor(c);
 		float line = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
@@ -148,10 +215,10 @@ void fragment() {
 		rough = mix(rough, 1.0, 1.0 - smoothstep(0.0, 0.03, line));
 		snow_bias += (1.0 - smoothstep(0.0, 0.05, line)) * 0.1;
 	} else if (pattern == 5) {
-		float row = floor(v_opos.z / pattern_size);
-		float x = v_opos.x / (pattern_size * 1.6) + hash11(row) * 7.0;
+		float row = floor(op.z / pattern_size);
+		float x = op.x / (pattern_size * 1.6) + hash11(row) * 7.0;
 		float col = floor(x);
-		vec2 f = vec2(fract(x), fract(v_opos.z / pattern_size));
+		vec2 f = vec2(fract(x), fract(op.z / pattern_size));
 		float line = min(min(f.x, 1.0 - f.x) * 1.6, min(f.y, 1.0 - f.y));
 		float sid = hash21(vec2(col, row));
 		base = mix(albedo_b, albedo, sid) * (0.8 + 0.4 * d);
@@ -168,8 +235,8 @@ void fragment() {
 		ao *= 0.75 + 0.25 * sin(f * 6.28318);
 		porosity = 0.3;
 	} else if (pattern == 7) {
-		float g1 = texture(detail_tex, v_opos.xz * 1.7).r;
-		float g2 = texture(detail_tex, v_opos.xz * 4.3 + 0.3).r;
+		float g1 = texture(detail_tex, op.xz * 1.7).r;
+		float g2 = texture(detail_tex, op.xz * 4.3 + 0.3).r;
 		base = mix(albedo_b, albedo, g1) * (0.7 + 0.6 * g2);
 		ao *= 0.45 + 0.55 * smoothstep(0.15, 0.6, g1);
 		porosity = 0.8;
@@ -177,7 +244,7 @@ void fragment() {
 
 	// aggregate grain (concrete / stone)
 	if (grain_amount > 0.0) {
-		float m1 = tri_sample(micro_tex, v_opos * micro_scale * 1.7, w);
+		float m1 = tri_sample(micro_tex, op * micro_scale * 1.7, w);
 		float spk = smoothstep(0.72, 0.86, m1);
 		float pit = 1.0 - smoothstep(0.08, 0.2, m1);
 		base *= 1.0 + (spk * 0.35 - pit * 0.35) * grain_amount;
@@ -222,8 +289,9 @@ void fragment() {
 		}
 	}
 
+	ao *= mix(0.72, 1.0, par_h);
 	// grime / water streaks
-	float streak = texture(detail_tex, vec2(hcoord * 0.6, v_opos.y * 0.04)).r;
+	float streak = texture(detail_tex, vec2(hcoord * 0.6, op.y * 0.04)).r;
 	base *= mix(1.0, 0.65 + 0.35 * streak, grime * float(vertical_face));
 	vec3 vcol = mix(vec3(1.0), COLOR.rgb, vertex_color_amount);
 	base *= vcol;
@@ -236,8 +304,8 @@ void fragment() {
 	float f1 = texture(detail_tex, sp * 0.045 + vec2(0.31, 0.77)).r;
 	float f2 = texture(detail_tex, sp * 0.17 + vec2(0.53, 0.11)).r;
 	float f3 = texture(micro_tex, sp * 0.6 + v_wpos.y * 0.3).r;
-	float f4 = texture(micro_tex, sp * 2.3).r;
-	float fbm = f1 * 0.5 + f2 * 0.28 + f3 * 0.15 + f4 * 0.07;
+	float f4 = f3;
+	float fbm = f1 * 0.52 + f2 * 0.3 + f3 * 0.18;
 	float sn_hi = texture(detail_tex, sp * 0.9 + v_wpos.y * 0.3).r;
 	float upness = gn.y + (sn_hi - 0.5) * 0.3 + snow_bias;
 	float up_mask = smoothstep(snow_threshold - 0.07, snow_threshold + 0.07, upness) * snow_amount;

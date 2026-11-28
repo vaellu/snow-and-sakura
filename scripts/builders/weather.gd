@@ -69,16 +69,16 @@ static func build(root: Node3D, canopy_points: Array[Vector3], steam_points: Arr
 	# --- heightfield collider so snow/petals land on roofs, roads and puddles
 	var hf := GPUParticlesCollisionHeightField3D.new()
 	hf.name = "ParticleHeightfield"
-	hf.size = Vector3(150, 40, 150)
+	hf.size = Vector3(130, 40, 130)
 	hf.position = Vector3(0, 18, 0)
-	hf.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_1024
+	hf.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_512
 	hf.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
 	node.add_child(hf)
 
 	# --- near snow: dense, follows the active camera
 	var near := GPUParticles3D.new()
 	near.name = "SnowNear"
-	near.amount = 9000
+	near.amount = 6000
 	near.lifetime = 10.0
 	near.preprocess = 10.0
 	near.local_coords = false
@@ -96,12 +96,12 @@ static func build(root: Node3D, canopy_points: Array[Vector3], steam_points: Arr
 	# --- far snow: sparse big volume over the whole diorama for depth
 	var far := GPUParticles3D.new()
 	far.name = "SnowFar"
-	far.amount = 14000
+	far.amount = 7000
 	far.lifetime = 20.0
 	far.preprocess = 20.0
 	far.local_coords = false
-	far.visibility_aabb = AABB(Vector3(-90, -30, -90), Vector3(180, 60, 180))
-	far.process_material = _snow_process(Vector3(75, 4, 75), 1.0)
+	far.visibility_aabb = AABB(Vector3(-70, -30, -70), Vector3(140, 60, 140))
+	far.process_material = _snow_process(Vector3(63, 4, 63), 1.0)
 	var q2 := QuadMesh.new()
 	q2.size = Vector2(0.06, 0.06)
 	q2.material = _flake_material()
@@ -117,7 +117,7 @@ static func build(root: Node3D, canopy_points: Array[Vector3], steam_points: Arr
 	for cp in canopy_points:
 		var pe := GPUParticles3D.new()
 		pe.name = "PetalFall"
-		pe.amount = 260
+		pe.amount = 170
 		pe.lifetime = 16.0
 		pe.preprocess = 16.0
 		pe.local_coords = false
