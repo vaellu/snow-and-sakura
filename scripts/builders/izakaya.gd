@@ -36,7 +36,7 @@ static func world_xform() -> Transform3D:
 	return L.rail_xform() * Transform3D(Basis(), local_origin())
 
 static func footprint() -> PackedVector2Array:
-	return L.footprint(world_xform() * Transform3D(Basis(), Vector3(0, 0, -D * 0.5)), W, D, 0.3)
+	return L.footprint(world_xform() * Transform3D(Basis(), Vector3(0, 0, -D * 0.5)), W, D, 0.02)
 
 static func build(root: Node3D) -> Dictionary:
 	var t: RefCounted = TownScript.new()
@@ -55,10 +55,8 @@ static func build(root: Node3D) -> Dictionary:
 	var sw_z0 := -6.0
 	var sw_z1 := -3.6
 	var west := -W * 0.5
-	m.call("plaster").box_minmax(Transform3D.IDENTITY, Vector3(west, 0, -D), Vector3(west + 0.15, wall_h, sw_z0), plaster)
-	m.call("plaster").box_minmax(Transform3D.IDENTITY, Vector3(west, 0, sw_z1), Vector3(west + 0.15, wall_h, 0), plaster)
-	m.call("plaster").box_minmax(Transform3D.IDENTITY, Vector3(west, 0, sw_z0), Vector3(west + 0.15, WIN_Y0, sw_z1), plaster)
-	m.call("plaster").box_minmax(Transform3D.IDENTITY, Vector3(west, WIN_Y1, sw_z0), Vector3(west + 0.15, wall_h, sw_z1), plaster)
+	# west wall is shared with the storehouse annex: solid
+	m.call("plaster").box_minmax(Transform3D.IDENTITY, Vector3(west, 0, -D), Vector3(west + 0.15, wall_h, 0), plaster)
 	# front wall pieces around the door and the long window
 	var fw := "wood_dark"
 	m.call(fw).box_minmax(Transform3D.IDENTITY, Vector3(-W * 0.5, 0, -0.15), Vector3(DOOR_X0, H1, 0))
@@ -86,18 +84,32 @@ static func build(root: Node3D) -> Dictionary:
 	t.call("_gable_roof", W, D, wall_h, 0.75)
 
 	# ---------------- interior ----------------
+	var ix0 := -W * 0.5 + 0.15
+	var ix1 := W * 0.5 - 0.15
+	var iz0 := -D + 0.15
+	var iz1 := -0.15
+	var noint := {"snow_amount": 0.0, "wetness": 0.0, "grime": 0.0}
+	# floor: stone doma at the entrance, worn floorboards elsewhere
 	var fl := MB.new()
-	fl.box_minmax(Transform3D.IDENTITY, Vector3(-W * 0.5 + 0.15, 0, -D + 0.15), Vector3(W * 0.5 - 0.15, FLOOR_Y, -0.15))
-	fl.box_minmax(Transform3D.IDENTITY, Vector3(DOOR_X0, 0, -0.15), Vector3(DOOR_X1, FLOOR_Y - 0.03, 0.12))
+	var doma_x1 := -1.9
+	var doma_z0 := -2.4
+	fl.box_minmax(Transform3D.IDENTITY, Vector3(doma_x1, 0, iz0), Vector3(ix1, FLOOR_Y, iz1))
+	fl.box_minmax(Transform3D.IDENTITY, Vector3(ix0, 0, iz0), Vector3(doma_x1, FLOOR_Y, doma_z0))
 	var floor_mesh: ArrayMesh = fl.commit(Mats.surface("wood_floor"))
-	var fmi := MeshInstance3D.new()
-	fmi.mesh = floor_mesh
-	fmi.name = "Floorboards"
-	b.add_child(fmi)
+	var dm := MB.new()
+	dm.box_minmax(Transform3D.IDENTITY, Vector3(ix0, 0, doma_z0), Vector3(doma_x1, FLOOR_Y, iz1))
+	dm.box_minmax(Transform3D.IDENTITY, Vector3(DOOR_X0, 0, -0.15), Vector3(DOOR_X1, FLOOR_Y - 0.03, 0.12))
+	var doma_mesh: ArrayMesh = dm.commit(Mats.surface("doma"))
+	for pair in [[floor_mesh, "Floorboards"], [doma_mesh, "DomaStoneFloor"]]:
+		var fmi := MeshInstance3D.new()
+		fmi.mesh = pair[0]
+		fmi.name = pair[1]
+		b.add_child(fmi)
 	var fbody := StaticBody3D.new()
 	fbody.set_meta("surface", "wood")
 	b.add_child(fbody)
 	Terrain.add_trimesh(fbody, floor_mesh)
+	Terrain.add_trimesh(fbody, doma_mesh)
 	var ramp := ConvexPolygonShape3D.new()
 	var rx0 := DOOR_X0 - 0.1
 	var rx1 := DOOR_X1 + 0.1
@@ -107,107 +119,269 @@ static func build(root: Node3D) -> Dictionary:
 	var rcs := CollisionShape3D.new()
 	rcs.shape = ramp
 	fbody.add_child(rcs)
-	# ceiling boards + beams
-	m.call("wood_light").box_minmax(Transform3D.IDENTITY, Vector3(-W * 0.5 + 0.15, CEIL_Y, -D + 0.15), Vector3(W * 0.5 - 0.15, CEIL_Y + 0.06, -0.15))
-	for i in 5:
-		var bz := lerpf(-D + 0.8, -0.8, i / 4.0)
-		m.call("wood_dark").box(Transform3D(Basis(), Vector3(0, CEIL_Y - 0.08, bz)), Vector3(W - 0.3, 0.16, 0.14))
-	# interior wall finish: wainscot + warm plaster
-	m.call("wood_light").box_minmax(Transform3D.IDENTITY, Vector3(-W * 0.5 + 0.15, FLOOR_Y, -D + 0.15), Vector3(W * 0.5 - 0.15, 1.0, -D + 0.18))
-	# kitchen back counter, stove, pots
-	var kz := -D + 0.15
-	m.call("steel_interior").box_minmax(Transform3D.IDENTITY, Vector3(-3.0, FLOOR_Y, kz), Vector3(4.6, 0.95, kz + 0.75))
-	m.call("ceramic_black").box_minmax(Transform3D.IDENTITY, Vector3(-1.0, 0.95, kz + 0.05), Vector3(1.6, 1.0, kz + 0.7))
-	var pots := MB.new()
-	for px: float in [-0.4, 0.8]:
-		var prof := PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.24, 0.0), Vector2(0.26, 0.05), Vector2(0.26, 0.42), Vector2(0.28, 0.44), Vector2(0.27, 0.46), Vector2(0.24, 0.44), Vector2(0.24, 0.2)])
-		pots.lathe(Transform3D(Basis(), Vector3(px, 1.0, kz + 0.38)), prof, 20)
-	pots.to_instance(b, Mats.surface("steel_interior"), "StockPots")
-	# shelves with sake bottles + stacked bowls
-	for sy: float in [1.55, 2.05]:
-		m.call("wood_counter").box_minmax(Transform3D.IDENTITY, Vector3(-3.0, sy, kz), Vector3(4.6, sy + 0.04, kz + 0.3))
-	var bottles := MB.new()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 808
-	var bx := -2.8
-	while bx < 4.4:
-		var bc := [Color(0.05, 0.25, 0.1), Color(0.25, 0.12, 0.03), Color(0.06, 0.08, 0.25), Color(0.75, 0.75, 0.7)][rng.randi() % 4] as Color
-		var by := 1.59 if rng.randf() < 0.5 else 2.09
-		var bh := rng.randf_range(0.28, 0.36)
-		var prof := PackedVector2Array([Vector2(0, 0), Vector2(0.045, 0), Vector2(0.045, bh * 0.65), Vector2(0.016, bh * 0.85), Vector2(0.016, bh), Vector2(0, bh)])
-		bottles.lathe(Transform3D(Basis(), Vector3(bx, by, kz + 0.15)), prof, 10, bc)
-		bx += rng.randf_range(0.14, 0.3)
-	bottles.to_instance(b, Mats.surface("vertex_paint", {"roughness": 0.08, "snow_amount": 0.0, "wetness": 0.0, "grime": 0.0, "normal_strength": 0.0}), "SakeBottles")
-	# menu tags (vertical wooden strips with brushed text)
-	var menu := ["醤油らーめん", "味噌らーめん", "塩らーめん", "餃子", "焼鳥", "熱燗", "生ビール", "おでん"]
-	var tags := MB.new()
-	for i in menu.size():
-		var mx := -2.9 + i * 0.6
-		tags.box(Transform3D(Basis(), Vector3(mx, 2.42, kz + 0.04)), Vector3(0.22, 0.62, 0.015), Color(0.92, 0.85, 0.7))
-		var vt := ""
-		for ch in str(menu[i]):
-			vt += ch + "\n"
-		var lab := Props.label(b, vt.strip_edges(), Transform3D(Basis(), Vector3(mx, 2.42, kz + 0.05)), minf(0.1, 0.56 / str(menu[i]).length()), Color(0.08, 0.05, 0.04), "mincho")
-		lab.line_spacing = 0.0
-	tags.to_instance(b, Mats.surface("vertex_paint", {"snow_amount": 0.0, "wetness": 0.0, "grime": 0.0, "roughness": 0.8}), "MenuTags")
-
-	# main counter (customer side towards the door)
-	var cz0 := -4.75
-	var cz1 := -4.0
-	m.call("wood_dark").box_minmax(Transform3D.IDENTITY, Vector3(-3.3, FLOOR_Y, cz0 + 0.1), Vector3(4.0, 1.02, cz1 - 0.08))
-	m.call("wood_counter").box_minmax(Transform3D.IDENTITY, Vector3(-3.4, 1.02, cz0), Vector3(4.1, 1.09, cz1))
-	m.call("wood_counter").box_minmax(Transform3D.IDENTITY, Vector3(-3.3, 1.09, cz0), Vector3(4.0, 1.32, cz0 + 0.08))
 	var cbody := StaticBody3D.new()
 	cbody.set_meta("surface", "wood")
 	b.add_child(cbody)
-	Terrain.add_box_collider(cbody, Transform3D(Basis(), Vector3(0.35, 0.6, (cz0 + cz1) * 0.5)), Vector3(7.5, 1.2, cz1 - cz0))
-	Terrain.add_box_collider(cbody, Transform3D(Basis(), Vector3(0.8, 0.5, kz + 0.4)), Vector3(7.6, 1.0, 0.8))
-	# stools
+
+	# ceiling: boards, beams, and a dropped soffit over the kitchen
+	m.call("wood_light").box_minmax(Transform3D.IDENTITY, Vector3(ix0, CEIL_Y, iz0), Vector3(ix1, CEIL_Y + 0.06, iz1))
+	for i in 5:
+		var bz := lerpf(-D + 0.8, -0.8, i / 4.0)
+		m.call("wood_dark").box(Transform3D(Basis(), Vector3(0, CEIL_Y - 0.08, bz)), Vector3(W - 0.3, 0.16, 0.14))
+	m.call("wood_dark").box_minmax(Transform3D.IDENTITY, Vector3(ix0, CEIL_Y - 0.22, -4.95), Vector3(ix1, CEIL_Y - 0.02, -4.8))
+
+	# walls: hinoki wainscot with a cap rail, clay (juraku) plaster above,
+	# exposed posts and a head rail (nageshi)
+	var lining := 0.025
+	for side: float in [-1.0, 1.0]:
+		var wx := (ix1 if side > 0.0 else ix0) - side * lining
+		m.call("hinoki_panel").box_minmax(Transform3D.IDENTITY, Vector3(minf(wx, wx - side * 0.02), FLOOR_Y, iz0), Vector3(maxf(wx, wx - side * 0.02), 1.0, iz1))
+		m.call("wood_dark").box_minmax(Transform3D.IDENTITY, Vector3(minf(wx, wx - side * 0.06), 0.98, iz0), Vector3(maxf(wx, wx - side * 0.06), 1.04, iz1))
+		m.call("jurakukabe").box_minmax(Transform3D.IDENTITY, Vector3(minf(wx, wx - side * 0.015), 1.04, iz0), Vector3(maxf(wx, wx - side * 0.015), CEIL_Y, iz1))
+		m.call("wood_dark").box_minmax(Transform3D.IDENTITY, Vector3(minf(wx, wx - side * 0.05), 2.12, iz0), Vector3(maxf(wx, wx - side * 0.05), 2.2, iz1))
+		var pz := iz0 + 0.06
+		while pz < iz1:
+			m.call("wood_dark").box(Transform3D(Basis(), Vector3(wx - side * 0.04, (FLOOR_Y + CEIL_Y) * 0.5, pz)), Vector3(0.08, CEIL_Y - FLOOR_Y, 0.12))
+			pz += 1.62
+	m.call("jurakukabe").box_minmax(Transform3D.IDENTITY, Vector3(ix0, 1.9, iz0), Vector3(ix1, CEIL_Y, iz0 + 0.03))
+	m.call("hinoki_panel").box_minmax(Transform3D.IDENTITY, Vector3(2.7, FLOOR_Y, iz0), Vector3(ix1, 1.9, iz0 + 0.03))
+
+	# ---- kitchen along the back wall
+	var kz := iz0
+	var kx0 := ix0 + 0.05
+	var kx1 := 2.5
+	m.call("steel_interior").box_minmax(Transform3D.IDENTITY, Vector3(kx0, FLOOR_Y, kz), Vector3(kx1, 0.92, kz + 0.7))
+	m.call("steel_interior").box_minmax(Transform3D.IDENTITY, Vector3(kx0 - 0.02, 0.92, kz), Vector3(kx1 + 0.02, 0.95, kz + 0.72))
+	m.call("tile_white").box_minmax(Transform3D.IDENTITY, Vector3(kx0, 0.95, kz), Vector3(kx1, 1.9, kz + 0.025))
+	Terrain.add_box_collider(cbody, Transform3D(Basis(), Vector3((kx0 + kx1) * 0.5, 0.5, kz + 0.36)), Vector3(kx1 - kx0, 1.0, 0.72))
+	var kit := MB.new()
+	var steel := MB.new()
+	# three-burner range with stock pot, noodle boiler and a wok
+	kit.box_minmax(Transform3D.IDENTITY, Vector3(-1.2, 0.95, kz + 0.05), Vector3(1.3, 1.0, kz + 0.67), Color(0.05, 0.05, 0.05))
+	for bxp: float in [-0.75, 0.05, 0.85]:
+		kit.cylinder(Transform3D(Basis(), Vector3(bxp, 1.0, kz + 0.36)), 0.13, 0.13, 0.015, 16, Color(0.12, 0.12, 0.12))
+	var pot := PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.24, 0.0), Vector2(0.26, 0.05), Vector2(0.26, 0.46), Vector2(0.28, 0.48), Vector2(0.27, 0.5), Vector2(0.24, 0.48), Vector2(0.24, 0.2)])
+	steel.lathe(Transform3D(Basis(), Vector3(-0.75, 1.015, kz + 0.36)), pot, 22)
+	steel.box_minmax(Transform3D.IDENTITY, Vector3(-0.25, 1.015, kz + 0.1), Vector3(0.38, 1.38, kz + 0.62))
+	for k in 4:
+		var hx := -0.18 + (k % 2) * 0.32
+		var hz := kz + 0.22 + (k / 2) * 0.26
+		steel.cylinder(Transform3D(Basis(), Vector3(hx, 1.38, hz)), 0.08, 0.08, 0.02, 12)
+		kit.cylinder(Transform3D(Basis(Vector3.RIGHT, -0.5), Vector3(hx, 1.4, hz + 0.05)), 0.01, 0.01, 0.35, 5, Color(0.25, 0.15, 0.08))
+	var wok := PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.12, 0.01), Vector2(0.2, 0.05), Vector2(0.23, 0.1), Vector2(0.22, 0.1), Vector2(0.19, 0.06), Vector2(0.0, 0.02)])
+	kit.lathe(Transform3D(Basis(), Vector3(0.85, 1.02, kz + 0.36)), wok, 20, Color(0.06, 0.06, 0.06))
+	kit.cylinder(Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(1.08, 1.1, kz + 0.36)), 0.015, 0.015, 0.3, 6, Color(0.2, 0.15, 0.1))
+	# sink with tap, cutting board and knife, rice cooker
+	kit.box_minmax(Transform3D.IDENTITY, Vector3(-3.9, 0.9, kz + 0.12), Vector3(-3.0, 0.951, kz + 0.6), Color(0.02, 0.02, 0.02))
+	steel.cylinder(Transform3D(Basis(), Vector3(-3.45, 0.95, kz + 0.06)), 0.018, 0.018, 0.32, 8)
+	steel.cylinder_between(Vector3(-3.45, 1.27, kz + 0.06), Vector3(-3.45, 1.27, kz + 0.3), 0.016, 0.014, 8)
+	kit.box(Transform3D(Basis(Vector3.UP, 0.1), Vector3(-2.3, 0.97, kz + 0.38)), Vector3(0.5, 0.03, 0.32), Color(0.85, 0.78, 0.62))
+	steel.box(Transform3D(Basis(Vector3.UP, 0.3), Vector3(-2.25, 0.99, kz + 0.42)), Vector3(0.24, 0.006, 0.04))
+	kit.cylinder(Transform3D(Basis(), Vector3(1.85, 0.95, kz + 0.36)), 0.17, 0.16, 0.26, 18, Color(0.9, 0.9, 0.88))
+	kit.cylinder(Transform3D(Basis(), Vector3(1.85, 1.21, kz + 0.36)), 0.15, 0.08, 0.05, 18, Color(0.85, 0.85, 0.83))
+	# exhaust hood over the range
+	steel.box_minmax(Transform3D.IDENTITY, Vector3(-1.35, 2.1, kz), Vector3(1.45, 2.18, kz + 0.85))
+	steel.box_minmax(Transform3D.IDENTITY, Vector3(-1.1, 2.18, kz), Vector3(1.2, 2.45, kz + 0.6))
+	steel.box_minmax(Transform3D.IDENTITY, Vector3(-0.4, 2.45, kz), Vector3(0.5, CEIL_Y, kz + 0.35))
+	# open shelves with stacked bowls, sake bottles and jars
+	var bottles := MB.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 808
+	for shelf in [[kx0 + 0.05, -1.5], [1.6, kx1]]:
+		var sx0: float = shelf[0]
+		var sx1: float = shelf[1]
+		for sy: float in [1.5, 1.95]:
+			m.call("wood_counter").box_minmax(Transform3D.IDENTITY, Vector3(sx0, sy, kz), Vector3(sx1, sy + 0.035, kz + 0.3))
+			var bx := sx0 + 0.15
+			while bx < sx1 - 0.12:
+				if rng.randf() < 0.45:
+					# stack of ramen bowls
+					for k in rng.randi_range(2, 4):
+						var bowl := PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.06, 0.0), Vector2(0.13, 0.06), Vector2(0.14, 0.09), Vector2(0.12, 0.08), Vector2(0.0, 0.02)])
+						bottles.lathe(Transform3D(Basis(), Vector3(bx + 0.06, sy + 0.035 + k * 0.045, kz + 0.16)), bowl, 14, Color(0.85, 0.82, 0.76) if (k % 2 == 0) else Color(0.55, 0.12, 0.08))
+					bx += 0.34
+				else:
+					var bc := [Color(0.05, 0.25, 0.1), Color(0.25, 0.12, 0.03), Color(0.06, 0.08, 0.25), Color(0.75, 0.75, 0.7)][rng.randi() % 4] as Color
+					var bh := rng.randf_range(0.28, 0.36)
+					var prof := PackedVector2Array([Vector2(0, 0), Vector2(0.045, 0), Vector2(0.045, bh * 0.65), Vector2(0.016, bh * 0.85), Vector2(0.016, bh), Vector2(0, bh)])
+					bottles.lathe(Transform3D(Basis(), Vector3(bx, sy + 0.035, kz + 0.15)), prof, 10, bc)
+					bx += rng.randf_range(0.13, 0.2)
+	bottles.to_instance(b, Mats.surface("vertex_paint", {"roughness": 0.12, "snow_amount": 0.0, "wetness": 0.0, "grime": 0.0, "normal_strength": 0.0}), "ShelfWare")
+	kit.to_instance(b, Mats.surface("vertex_paint", {"roughness": 0.45, "snow_amount": 0.0, "wetness": 0.0, "grime": 0.0}), "KitchenWare")
+	steel.to_instance(b, Mats.surface("steel_interior"), "KitchenSteel")
+
+	# ---- menu tags hang from a lintel board above the counter
+	var menu := ["醤油らーめん", "味噌らーめん", "塩らーめん", "餃子", "焼鳥", "熱燗", "生ビール", "おでん", "枝豆"]
+	var tags := MB.new()
+	m.call("wood_dark").box_minmax(Transform3D.IDENTITY, Vector3(-3.55, 2.62, -4.93), Vector3(2.15, 2.7, -4.82))
+	for i in menu.size():
+		var mx := -3.3 + i * 0.62
+		tags.box(Transform3D(Basis(), Vector3(mx, 2.3, -4.8)), Vector3(0.22, 0.62, 0.015), Color(0.93, 0.87, 0.72))
+		var vt := ""
+		for ch in str(menu[i]):
+			vt += ch + "\n"
+		var lab := Props.label(b, vt.strip_edges(), Transform3D(Basis(), Vector3(mx, 2.3, -4.79)), minf(0.1, 0.56 / str(menu[i]).length()), Color(0.08, 0.05, 0.04), "mincho")
+		lab.line_spacing = 0.0
+	tags.to_instance(b, Mats.surface("vertex_paint", noint.merged({"roughness": 0.8})), "MenuTags")
+
+	# ---- main counter: board-faced front, kick plate, thick hinoki top
+	var cx0 := -3.6
+	var cx1 := 2.2
+	var cz0 := -4.75
+	var cz1 := -4.0
+	m.call("wood_dark").box_minmax(Transform3D.IDENTITY, Vector3(cx0 + 0.05, FLOOR_Y, cz0 + 0.1), Vector3(cx1 - 0.05, 1.02, cz1 - 0.08))
+	m.call("wood_bengara").box_minmax(Transform3D.IDENTITY, Vector3(cx0 + 0.05, FLOOR_Y, cz1 - 0.1), Vector3(cx1 - 0.05, 0.22, cz1 - 0.06))
+	m.call("wood_counter").box_minmax(Transform3D.IDENTITY, Vector3(cx0 - 0.05, 1.02, cz0), Vector3(cx1 + 0.05, 1.1, cz1 + 0.06))
+	m.call("wood_counter").box_minmax(Transform3D.IDENTITY, Vector3(cx0, 1.1, cz0), Vector3(cx1, 1.33, cz0 + 0.1))
+	m.call("wood_counter").box_minmax(Transform3D.IDENTITY, Vector3(cx0, 1.33, cz0 - 0.05), Vector3(cx1, 1.37, cz0 + 0.18))
+	Terrain.add_box_collider(cbody, Transform3D(Basis(), Vector3((cx0 + cx1) * 0.5, 0.6, (cz0 + cz1) * 0.5)), Vector3(cx1 - cx0, 1.2, cz1 - cz0))
+
+	# stools: bentwood seats on chrome posts
 	var stools := MB.new()
 	var stool_xs: Array[float] = []
-	var sx := -2.6
-	while sx < 3.7:
+	var sx := -3.05
+	while sx < cx1 - 0.3:
 		stool_xs.append(sx)
 		stools.cylinder(Transform3D(Basis(), Vector3(sx, FLOOR_Y, -3.45)), 0.2, 0.2, 0.03, 16, Color(0.15, 0.15, 0.15), true, false)
 		stools.cylinder(Transform3D(Basis(), Vector3(sx, FLOOR_Y + 0.03, -3.45)), 0.035, 0.035, 0.6, 8, Color(0.6, 0.6, 0.62), false, false)
+		stools.cylinder(Transform3D(Basis(), Vector3(sx, FLOOR_Y + 0.28, -3.45)), 0.16, 0.16, 0.02, 14, Color(0.55, 0.56, 0.58), false, false)
 		var seat := PackedVector2Array([Vector2(0, 0.62), Vector2(0.19, 0.62), Vector2(0.2, 0.67), Vector2(0.18, 0.71), Vector2(0, 0.72)])
 		stools.lathe(Transform3D(Basis(), Vector3(sx, FLOOR_Y, -3.45)), seat, 18, Color(0.55, 0.08, 0.06))
 		Terrain.add_box_collider(cbody, Transform3D(Basis(), Vector3(sx, 0.4, -3.45)), Vector3(0.3, 0.8, 0.3))
 		sx += 1.05
-	stools.to_instance(b, Mats.surface("vertex_paint", {"roughness": 0.35, "snow_amount": 0.0, "wetness": 0.0, "grime": 0.0}), "Stools")
+	stools.to_instance(b, Mats.surface("vertex_paint", noint.merged({"roughness": 0.35})), "Stools")
 
-	# steaming ramen bowls on the counter
+	# counter settings: bowls with toppings, condiment trays, cups, chopstick boxes
 	var bowls_out := MB.new()
 	var broth := MB.new()
 	var tops := MB.new()
+	var ware := MB.new()
 	var steam_points: Array[Vector3] = []
+	var top_y := 1.1
 	for i in stool_xs.size():
-		if i % 2 == 1 and i != 3:
-			continue
 		var px: float = stool_xs[i]
-		var p := Vector3(px, 1.09, (cz0 + cz1) * 0.5 + 0.1)
-		var outer := PackedVector2Array([Vector2(0, 0), Vector2(0.06, 0), Vector2(0.065, 0.02), Vector2(0.13, 0.07), Vector2(0.15, 0.12), Vector2(0.14, 0.12), Vector2(0.12, 0.075), Vector2(0.0, 0.03)])
-		bowls_out.lathe(Transform3D(Basis(), p), outer, 22, Color(0.06, 0.05, 0.05))
-		broth.cylinder(Transform3D(Basis(), p + Vector3(0, 0.095, 0)), 0.128, 0.128, 0.005, 22, Color(0.85, 0.55, 0.25), true, false)
-		# toppings: chashu, egg, nori, negi
-		tops.cylinder(Transform3D(Basis(), p + Vector3(0.04, 0.1, 0.03)), 0.045, 0.045, 0.012, 14, Color(0.75, 0.45, 0.38))
-		tops.cylinder(Transform3D(Basis(), p + Vector3(-0.05, 0.1, 0.02)), 0.03, 0.03, 0.014, 12, Color(0.95, 0.92, 0.85))
-		tops.cylinder(Transform3D(Basis(), p + Vector3(-0.05, 0.112, 0.02)), 0.014, 0.014, 0.004, 10, Color(0.98, 0.6, 0.1))
-		tops.box(Transform3D(Basis(Vector3.RIGHT, -1.2), p + Vector3(0.0, 0.14, -0.08)), Vector3(0.09, 0.11, 0.004), Color(0.03, 0.05, 0.03))
-		tops.box(Transform3D(Basis(), p + Vector3(-0.01, 0.103, -0.03)), Vector3(0.05, 0.006, 0.04), Color(0.3, 0.6, 0.2))
-		# chopsticks
-		tops.box(Transform3D(Basis(Vector3.UP, 0.1), p + Vector3(0.0, 0.0, 0.2)), Vector3(0.22, 0.008, 0.008), Color(0.7, 0.55, 0.35))
-		tops.box(Transform3D(Basis(Vector3.UP, 0.13), p + Vector3(0.0, 0.0, 0.215)), Vector3(0.22, 0.008, 0.008), Color(0.7, 0.55, 0.35))
-		steam_points.append(world_xform() * (p + Vector3(0, 0.12, 0)))
-	bowls_out.to_instance(b, Mats.surface("vertex_paint", {"roughness": 0.12, "snow_amount": 0.0, "wetness": 0.0, "grime": 0.0, "normal_strength": 0.0}), "Bowls")
-	broth.to_instance(b, Mats.surface("vertex_paint", {"roughness": 0.05, "snow_amount": 0.0, "wetness": 0.0, "grime": 0.0, "normal_strength": 0.0, "emission_color": Color(1.0, 0.6, 0.25), "emission_energy": 0.08}), "Broth")
-	tops.to_instance(b, Mats.surface("vertex_paint", {"roughness": 0.45, "snow_amount": 0.0, "wetness": 0.0, "grime": 0.0, "normal_strength": 0.0}), "Toppings")
+		var p := Vector3(px, top_y, cz1 - 0.28)
+		if i % 2 == 0:
+			var outer := PackedVector2Array([Vector2(0, 0), Vector2(0.06, 0), Vector2(0.065, 0.02), Vector2(0.13, 0.07), Vector2(0.15, 0.12), Vector2(0.14, 0.12), Vector2(0.12, 0.075), Vector2(0.0, 0.03)])
+			bowls_out.lathe(Transform3D(Basis(), p), outer, 22, Color(0.06, 0.05, 0.05))
+			broth.cylinder(Transform3D(Basis(), p + Vector3(0, 0.095, 0)), 0.128, 0.128, 0.005, 22, Color(0.85, 0.55, 0.25), true, false)
+			tops.cylinder(Transform3D(Basis(), p + Vector3(0.04, 0.1, 0.03)), 0.045, 0.045, 0.012, 14, Color(0.75, 0.45, 0.38))
+			tops.cylinder(Transform3D(Basis(), p + Vector3(-0.05, 0.1, 0.02)), 0.03, 0.03, 0.014, 12, Color(0.95, 0.92, 0.85))
+			tops.cylinder(Transform3D(Basis(), p + Vector3(-0.05, 0.112, 0.02)), 0.014, 0.014, 0.004, 10, Color(0.98, 0.6, 0.1))
+			tops.box(Transform3D(Basis(Vector3.RIGHT, -1.2), p + Vector3(0.0, 0.14, -0.08)), Vector3(0.09, 0.11, 0.004), Color(0.03, 0.05, 0.03))
+			tops.box(Transform3D(Basis(), p + Vector3(-0.01, 0.103, -0.03)), Vector3(0.05, 0.006, 0.04), Color(0.3, 0.6, 0.2))
+			tops.box(Transform3D(Basis(Vector3.UP, 0.1), p + Vector3(0.0, 0.0, 0.2)), Vector3(0.22, 0.008, 0.008), Color(0.7, 0.55, 0.35))
+			tops.box(Transform3D(Basis(Vector3.UP, 0.13), p + Vector3(0.0, 0.0, 0.215)), Vector3(0.22, 0.008, 0.008), Color(0.7, 0.55, 0.35))
+			steam_points.append(world_xform() * (p + Vector3(0, 0.12, 0)))
+		else:
+			# condiment tray: soy sauce, chilli oil, pepper, toothpicks
+			var c := p + Vector3(0, 0, -0.12)
+			ware.box(Transform3D(Basis(), c + Vector3(0, 0.008, 0)), Vector3(0.26, 0.016, 0.12), Color(0.08, 0.05, 0.04))
+			var cruet := PackedVector2Array([Vector2(0, 0), Vector2(0.03, 0), Vector2(0.032, 0.06), Vector2(0.018, 0.09), Vector2(0.006, 0.12), Vector2(0, 0.12)])
+			ware.lathe(Transform3D(Basis(), c + Vector3(-0.08, 0.016, 0)), cruet, 10, Color(0.12, 0.04, 0.02))
+			ware.cylinder(Transform3D(Basis(), c + Vector3(0.0, 0.016, 0)), 0.025, 0.025, 0.07, 10, Color(0.75, 0.15, 0.06))
+			ware.cylinder(Transform3D(Basis(), c + Vector3(0.08, 0.016, 0)), 0.018, 0.018, 0.08, 8, Color(0.85, 0.85, 0.82))
+			# chopstick box and a water cup
+			ware.box(Transform3D(Basis(), p + Vector3(0.05, 0.05, -0.25)), Vector3(0.2, 0.1, 0.08), Color(0.35, 0.22, 0.12))
+			ware.cylinder(Transform3D(Basis(), p + Vector3(-0.1, 0.0, 0.12)), 0.035, 0.04, 0.1, 12, Color(0.6, 0.72, 0.75))
+	bowls_out.to_instance(b, Mats.surface("vertex_paint", noint.merged({"roughness": 0.25, "normal_strength": 0.0})), "Bowls")
+	broth.to_instance(b, Mats.surface("vertex_paint", noint.merged({"roughness": 0.1, "normal_strength": 0.0, "emission_color": Color(1.0, 0.6, 0.25), "emission_energy": 0.06})), "Broth")
+	tops.to_instance(b, Mats.surface("vertex_paint", noint.merged({"roughness": 0.5, "normal_strength": 0.0})), "Toppings")
+	ware.to_instance(b, Mats.surface("vertex_paint", noint.merged({"roughness": 0.3, "normal_strength": 0.0})), "CounterWare")
 
-	# pendant tungsten lamps
+	# ---- raised tatami room (koagari) at the east end
+	var kg_x0 := 2.75
+	var kg_z0 := iz0 + 0.95
+	var kg_z1 := -0.75
+	var kg_y := FLOOR_Y + 0.33
+	m.call("wood_dark").box_minmax(Transform3D.IDENTITY, Vector3(kg_x0, FLOOR_Y, kg_z0), Vector3(ix1, kg_y - 0.05, kg_z1))
+	m.call("wood_counter").box_minmax(Transform3D.IDENTITY, Vector3(kg_x0 - 0.04, kg_y - 0.07, kg_z0), Vector3(kg_x0 + 0.08, kg_y + 0.01, kg_z1))
+	var tat := MB.new()
+	var heri := MB.new()
+	var mz := kg_z0
+	while mz < kg_z1 - 0.1:
+		var mz1 := minf(mz + 1.82, kg_z1)
+		tat.box_minmax(Transform3D.IDENTITY, Vector3(kg_x0 + 0.08, kg_y - 0.05, mz), Vector3(ix1, kg_y, mz1))
+		heri.box_minmax(Transform3D.IDENTITY, Vector3(kg_x0 + 0.08, kg_y, mz), Vector3(ix1, kg_y + 0.003, mz + 0.035))
+		heri.box_minmax(Transform3D.IDENTITY, Vector3(kg_x0 + 0.08, kg_y, mz1 - 0.035), Vector3(ix1, kg_y + 0.003, mz1))
+		mz = mz1
+	tat.to_instance(b, Mats.surface("tatami"), "Tatami")
+	heri.to_instance(b, Mats.surface("vertex_paint", noint.merged({"albedo": Color(0.08, 0.1, 0.14), "roughness": 0.7})), "TatamiBorders")
+	Terrain.add_box_collider(cbody, Transform3D(Basis(), Vector3((kg_x0 + ix1) * 0.5, (FLOOR_Y + kg_y) * 0.5, (kg_z0 + kg_z1) * 0.5)), Vector3(ix1 - kg_x0, kg_y - FLOOR_Y, kg_z1 - kg_z0))
+	# low tables and zabuton cushions
+	var low := MB.new()
+	for tzc: float in [kg_z0 + 1.6, kg_z1 - 1.5]:
+		var tc := Vector3((kg_x0 + ix1) * 0.5 + 0.05, kg_y, tzc)
+		low.box(Transform3D(Basis(), tc + Vector3(0, 0.31, 0)), Vector3(0.8, 0.04, 1.0), Color(0.3, 0.16, 0.08))
+		for lx: float in [-0.33, 0.33]:
+			for lz: float in [-0.43, 0.43]:
+				low.box(Transform3D(Basis(), tc + Vector3(lx, 0.15, lz)), Vector3(0.06, 0.3, 0.06), Color(0.22, 0.12, 0.06))
+		for cz: float in [-0.75, 0.75]:
+			low.box(Transform3D(Basis(Vector3.UP, rng.randf_range(-0.1, 0.1)), tc + Vector3(0, 0.035, cz)), Vector3(0.55, 0.07, 0.55), Color(0.55, 0.12, 0.12))
+		low.cylinder(Transform3D(Basis(), tc + Vector3(-0.15, 0.33, 0.1)), 0.04, 0.035, 0.12, 10, Color(0.85, 0.82, 0.75))
+		low.cylinder(Transform3D(Basis(), tc + Vector3(0.15, 0.33, -0.1)), 0.035, 0.03, 0.09, 10, Color(0.85, 0.82, 0.75))
+	# hanging scroll and ikebana at the back of the tatami room
+	low.box(Transform3D(Basis(), Vector3(ix1 - 0.03, 1.55, kg_z0 + 0.6)), Vector3(0.015, 1.1, 0.42), Color(0.88, 0.85, 0.76))
+	low.box(Transform3D(Basis(), Vector3(ix1 - 0.035, 2.12, kg_z0 + 0.6)), Vector3(0.02, 0.03, 0.48), Color(0.2, 0.12, 0.06))
+	low.box(Transform3D(Basis(), Vector3(ix1 - 0.035, 0.99, kg_z0 + 0.6)), Vector3(0.025, 0.03, 0.48), Color(0.2, 0.12, 0.06))
+	var vase := PackedVector2Array([Vector2(0, 0), Vector2(0.06, 0), Vector2(0.08, 0.06), Vector2(0.05, 0.18), Vector2(0.03, 0.22), Vector2(0, 0.22)])
+	low.lathe(Transform3D(Basis(), Vector3(ix1 - 0.3, kg_y, kg_z0 + 0.25)), vase, 12, Color(0.15, 0.2, 0.28))
+	for k in 3:
+		low.cylinder_between(Vector3(ix1 - 0.3, kg_y + 0.2, kg_z0 + 0.25), Vector3(ix1 - 0.3 + (k - 1) * 0.12, kg_y + 0.55 + k * 0.06, kg_z0 + 0.25 + (k - 1) * 0.06), 0.006, 0.004, 4, Color(0.25, 0.15, 0.1))
+		low.box(Transform3D(Basis(), Vector3(ix1 - 0.3 + (k - 1) * 0.12, kg_y + 0.56 + k * 0.06, kg_z0 + 0.25 + (k - 1) * 0.06)), Vector3(0.05, 0.05, 0.05), Color(0.95, 0.75, 0.8))
+	Props.label(b, "一期一会", Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(ix1 - 0.045, 1.6, kg_z0 + 0.6)), 0.12, Color(0.08, 0.06, 0.05), "mincho").line_spacing = -40.0
+	low.to_instance(b, Mats.surface("vertex_paint", noint.merged({"roughness": 0.55})), "TatamiFurnishings")
+
+	# ---- west wall: kamidana shrine shelf, maneki-neko, sake barrels, calendar
+	var dec := MB.new()
+	var wxi := ix0 + 0.03
+	dec.box(Transform3D(Basis(), Vector3(wxi + 0.18, 2.32, -5.6)), Vector3(0.36, 0.03, 0.9), Color(0.75, 0.6, 0.4))
+	dec.box(Transform3D(Basis(), Vector3(wxi + 0.18, 2.47, -5.6)), Vector3(0.22, 0.27, 0.3), Color(0.8, 0.66, 0.46))
+	dec.box(Transform3D(Basis(), Vector3(wxi + 0.18, 2.63, -5.6)), Vector3(0.28, 0.05, 0.38), Color(0.25, 0.2, 0.15))
+	for vz: float in [-5.95, -5.25]:
+		dec.cylinder(Transform3D(Basis(), Vector3(wxi + 0.18, 2.335, vz)), 0.03, 0.025, 0.1, 10, Color(0.9, 0.9, 0.88))
+		dec.box(Transform3D(Basis(), Vector3(wxi + 0.18, 2.48, vz)), Vector3(0.08, 0.14, 0.08), Color(0.15, 0.35, 0.15))
+	dec.cylinder_between(Vector3(wxi + 0.02, 2.75, -6.15), Vector3(wxi + 0.02, 2.75, -5.05), 0.02, 0.02, 6, Color(0.85, 0.78, 0.55))
+	# maneki-neko beckoning cat on a corner shelf by the door
+	var cat_p := Vector3(wxi + 0.22, 1.32, -1.05)
+	dec.box(Transform3D(Basis(), cat_p + Vector3(0, -0.02, 0)), Vector3(0.4, 0.03, 0.4), Color(0.3, 0.18, 0.1))
+	var cat_body := PackedVector2Array([Vector2(0, 0), Vector2(0.08, 0), Vector2(0.09, 0.05), Vector2(0.075, 0.13), Vector2(0.04, 0.16), Vector2(0, 0.16)])
+	dec.lathe(Transform3D(Basis(), cat_p), cat_body, 14, Color(0.95, 0.93, 0.9))
+	var cat_head := PackedVector2Array()
+	for k in 9:
+		var a := PI * float(k) / 8.0
+		cat_head.append(Vector2(sin(a) * 0.075, -cos(a) * 0.065))
+	dec.lathe(Transform3D(Basis(), cat_p + Vector3(0, 0.22, 0)), cat_head, 14, Color(0.95, 0.93, 0.9))
+	dec.cylinder(Transform3D(Basis(Vector3.FORWARD, 0.3), cat_p + Vector3(0, 0.27, 0.045)), 0.025, 0.0, 0.05, 6, Color(0.95, 0.93, 0.9))
+	dec.cylinder(Transform3D(Basis(Vector3.FORWARD, -0.3), cat_p + Vector3(0, 0.27, -0.045)), 0.025, 0.0, 0.05, 6, Color(0.95, 0.93, 0.9))
+	dec.cylinder_between(cat_p + Vector3(0.03, 0.12, 0.06), cat_p + Vector3(0.05, 0.27, 0.1), 0.022, 0.02, 8, Color(0.95, 0.93, 0.9))
+	dec.cylinder(Transform3D(Basis(), cat_p + Vector3(0, 0.145, 0)), 0.07, 0.07, 0.015, 14, Color(0.8, 0.1, 0.08))
+	dec.cylinder(Transform3D(Basis(Vector3.FORWARD, PI * 0.5), cat_p + Vector3(0.075, 0.12, 0)), 0.02, 0.02, 0.01, 10, Color(0.95, 0.75, 0.2))
+	# komodaru straw-wrapped sake barrels on a rack
+	var rack_p := Vector3(wxi + 0.38, FLOOR_Y, -3.1)
+	dec.box(Transform3D(Basis(), rack_p + Vector3(0, 0.08, 0)), Vector3(0.62, 0.16, 1.32), Color(0.25, 0.15, 0.08))
+	var barrel := PackedVector2Array([Vector2(0, 0), Vector2(0.27, 0), Vector2(0.3, 0.1), Vector2(0.31, 0.25), Vector2(0.3, 0.4), Vector2(0.27, 0.5), Vector2(0, 0.5)])
+	for bz2: float in [-0.33, 0.33]:
+		dec.lathe(Transform3D(Basis(), rack_p + Vector3(0, 0.16, bz2)), barrel, 18, Color(0.82, 0.72, 0.5))
+		dec.cylinder(Transform3D(Basis(), rack_p + Vector3(0, 0.36, bz2)), 0.315, 0.315, 0.1, 18, Color(0.75, 0.15, 0.1), false, false)
+	dec.lathe(Transform3D(Basis(), rack_p + Vector3(0, 0.66, 0)), barrel, 18, Color(0.82, 0.72, 0.5))
+	dec.cylinder(Transform3D(Basis(), rack_p + Vector3(0, 0.86, 0)), 0.315, 0.315, 0.1, 18, Color(0.1, 0.25, 0.5), false, false)
+	Terrain.add_box_collider(cbody, Transform3D(Basis(), rack_p + Vector3(0, 0.6, 0)), Vector3(0.62, 1.2, 1.32))
+	# paper calendar and a framed poster
+	dec.box(Transform3D(Basis(), Vector3(wxi + 0.01, 1.75, -7.0)), Vector3(0.01, 0.6, 0.42), Color(0.95, 0.94, 0.9))
+	dec.box(Transform3D(Basis(), Vector3(wxi + 0.012, 1.95, -7.0)), Vector3(0.01, 0.16, 0.42), Color(0.75, 0.1, 0.08))
+	dec.to_instance(b, Mats.surface("vertex_paint", noint.merged({"roughness": 0.5, "normal_strength": 0.0})), "Decor")
+	Props.label(b, "十二月", Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(wxi + 0.02, 1.95, -7.0)), 0.07, Color(1, 1, 1), "mincho")
+	Props.label(b, "2026", Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(wxi + 0.02, 1.68, -7.0)), 0.1, Color(0.15, 0.12, 0.1), "gothic")
+	# red lanterns inside: over the doma and over the tatami room
+	Props.lantern(b, Vector3(-3.6, 2.35, -1.3), Color(0.92, 0.18, 0.1), true, "", 0.8, 0.5, 0.25)
+	Props.lantern(b, Vector3((kg_x0 + ix1) * 0.5, 2.3, (kg_z0 + kg_z1) * 0.5), Color(1.0, 0.9, 0.78), true, "", 0.9, 0.45, 0.3)
+
+	# pendant tungsten lamps over the counter
 	var shades := MB.new()
 	for i in 3:
-		var lx := lerpf(-2.2, 3.0, i / 2.0)
-		var lp := Vector3(lx, 2.05, (cz0 + cz1) * 0.5)
+		var lx := lerpf(cx0 + 0.9, cx1 - 0.7, i / 2.0)
+		var lp := Vector3(lx, 2.05, (cz0 + cz1) * 0.5 + 0.1)
 		shades.cylinder(Transform3D(Basis(), lp + Vector3(0, 0.25, 0)), 0.005, 0.005, CEIL_Y - lp.y - 0.25, 4, Color(0.05, 0.05, 0.05))
 		var sh := PackedVector2Array([Vector2(0.03, 0.25), Vector2(0.06, 0.22), Vector2(0.2, 0.02), Vector2(0.22, 0.0), Vector2(0.2, 0.0), Vector2(0.18, 0.02), Vector2(0.05, 0.2), Vector2(0.03, 0.22)])
 		shades.lathe(Transform3D(Basis(), lp), sh, 22, Color(0.12, 0.2, 0.15))
@@ -216,28 +390,29 @@ static func build(root: Node3D) -> Dictionary:
 		for k in 9:
 			var a := PI * float(k) / 8.0
 			bp.append(Vector2(sin(a) * 0.045, -cos(a) * 0.06))
-		bulb.lathe(Transform3D(Basis(), lp + Vector3(0, 0.07, 0)), bp, 12)
-		var bmi := bulb.to_instance(b, Mats.std_emissive("tungsten_bulb", Color(1.0, 0.7, 0.4), 14.0), "Bulb", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		bulb.lathe(Transform3D(Basis(), lp + Vector3(0, 0.1, 0)), bp, 12)
+		var bmi := bulb.to_instance(b, Mats.std_emissive("tungsten_bulb", Color(1.0, 0.7, 0.4), 5.0), "Bulb", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		bmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		var ol := OmniLight3D.new()
 		ol.light_color = TUNGSTEN
-		ol.light_energy = 2.6
+		ol.light_energy = 2.4
 		ol.light_indirect_energy = 1.5
-		ol.light_volumetric_fog_energy = 0.15
-		ol.omni_range = 9.0
+		ol.light_volumetric_fog_energy = 0.1
+		ol.light_specular = 0.25
+		ol.omni_range = 8.0
 		ol.omni_attenuation = 1.2
-		ol.light_size = 0.06
 		ol.shadow_enabled = i == 1     # one shadowed pendant is enough to ground the scene
 		ol.shadow_bias = 0.05
 		ol.position = lp + Vector3(0, 0.02, 0)
 		b.add_child(ol)
-	shades.to_instance(b, Mats.surface("vertex_paint", {"metallic": 0.6, "roughness": 0.35, "snow_amount": 0.0, "wetness": 0.0}), "PendantShades")
-	# warm fill light in the kitchen
+	shades.to_instance(b, Mats.surface("vertex_paint", noint.merged({"metallic": 0.6, "roughness": 0.35})), "PendantShades")
+	# warm fill under the hood
 	var fill := OmniLight3D.new()
-	fill.light_color = Color(1.0, 0.7, 0.45)
-	fill.light_energy = 1.0
-	fill.omni_range = 5.0
-	fill.position = Vector3(0.8, 2.4, kz + 0.9)
+	fill.light_color = Color(1.0, 0.75, 0.5)
+	fill.light_energy = 0.8
+	fill.omni_range = 4.0
+	fill.light_specular = 0.2
+	fill.position = Vector3(0.1, 2.0, kz + 0.45)
 	b.add_child(fill)
 
 	# ---------------- frosted glass ----------------
@@ -251,14 +426,14 @@ static func build(root: Node3D) -> Dictionary:
 		var x0 := lerpf(WIN_X0, WIN_X1, float(i) / nseg) + 0.045
 		var x1 := lerpf(WIN_X0, WIN_X1, float(i + 1) / nseg) - 0.045
 		glass.panel(Vector3((x0 + x1) * 0.5, (WIN_Y0 + WIN_Y1) * 0.5, -0.07), Vector3.RIGHT, Vector3.UP, x1 - x0, WIN_Y1 - WIN_Y0, Vector3.BACK)
-	glass.panel(Vector3(west + 0.07, (WIN_Y0 + WIN_Y1) * 0.5, (sw_z0 + sw_z1) * 0.5), Vector3.BACK, Vector3.UP, sw_z1 - sw_z0, WIN_Y1 - WIN_Y0, Vector3.LEFT)
+
 	var gmi := glass.to_instance(b, frost, "FrostedGlass", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	gmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	gmi.layers = Atmosphere.SCREEN_READ_LAYER
 	var gbody := StaticBody3D.new()
 	b.add_child(gbody)
 	Terrain.add_box_collider(gbody, Transform3D(Basis(), Vector3((WIN_X0 + WIN_X1) * 0.5, (WIN_Y0 + WIN_Y1) * 0.5, -0.07)), Vector3(WIN_X1 - WIN_X0, WIN_Y1 - WIN_Y0, 0.1))
-	Terrain.add_box_collider(gbody, Transform3D(Basis(), Vector3(west + 0.07, (WIN_Y0 + WIN_Y1) * 0.5, (sw_z0 + sw_z1) * 0.5)), Vector3(0.1, WIN_Y1 - WIN_Y0, sw_z1 - sw_z0))
+
 
 	# ---------------- sliding lattice door ----------------
 	var door := Node3D.new()
@@ -376,6 +551,6 @@ static func build(root: Node3D) -> Dictionary:
 	spill.position = Vector3(1.4, 1.6, -0.5)
 	spill.rotation = Vector3(-0.3, PI, 0)
 	b.add_child(spill)
-	Atmosphere.add_reflection_probe(b, Vector3(0.4, 1.5, -D * 0.5), Vector3(W - 0.3, 2.9, D - 0.3), true, 1.0)
+	Atmosphere.add_reflection_probe(b, Vector3(0.4, 1.5, -D * 0.5), Vector3(W - 0.3, 2.9, D - 0.3), true, 0.7)
 
 	return {"node": b, "steam_points": steam_points, "door": door}

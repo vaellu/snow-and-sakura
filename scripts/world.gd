@@ -62,7 +62,11 @@ func _ready() -> void:
 	_timed("streets", func() -> void: streets.call("build_streets", self))
 	_timed("town", func() -> void:
 		var reserved: Array[PackedVector2Array] = [Izakaya.footprint()]
-		town = TownBuilder.new().build_town(self, reserved))
+		var tb: RefCounted = TownBuilder.new()
+		tb.set("hero_xf", Izakaya.world_xform())
+		tb.set("hero_w", Izakaya.W)
+		tb.set("hero_d", Izakaya.D)
+		town = tb.call("build_town", self, reserved))
 	_timed("lanterns", func() -> void: streets.call("add_entrance_lanterns", town))
 	_timed("sakura", func() -> void:
 		sakura = SakuraBuilder.new()
@@ -186,6 +190,19 @@ func verify_shot_overrides(_shots: Array) -> Array:
 	shots.append({"name": "06_train", "pos": Vector3(-5.4, 1.65, 13.5), "look": L.rail_to_world(14.0, -1.9, 2.4)})
 	shots.append({"name": "07_wall_road_portal", "pos": Vector3(-2.5, 1.7, -42.0), "look": Vector3(1.0, 3.2, -64.0)})
 	shots.append({"name": "08_wall_rail_portal", "pos": L.rail_to_world(42.0, 5.6, 1.7), "look": L.rail_to_world(70.0, -1.0, 2.6)})
+	# izakaya surroundings, interior, trees, windows
+	shots.append({"name": "09_shop_front", "pos": iz * Vector3(0.0, 1.7, 7.0), "look": iz * Vector3(0.0, 2.6, -1.0)})
+	shots.append({"name": "10_shop_west", "pos": iz * Vector3(-8.0, 1.7, 3.2), "look": iz * Vector3(-4.0, 2.2, -3.0)})
+	shots.append({"name": "11_shop_east", "pos": iz * Vector3(8.0, 1.7, 3.0), "look": iz * Vector3(4.0, 2.2, -2.0)})
+	shots.append({"name": "12_shop_aerial", "pos": iz * Vector3(-2.0, 15.0, 13.0), "look": iz * Vector3(0.0, 2.0, -4.0)})
+	shots.append({"name": "13_interior_door", "pos": iz * Vector3(-2.9, 1.55, -0.7), "look": iz * Vector3(2.8, 1.2, -6.5)})
+	var bases: Array = sakura.get("tree_bases") if sakura else []
+	if bases.size() > 4:
+		var tb: Vector3 = bases[3]
+		var away := Vector3(tb.x, 0, tb.z).normalized() * -1.0 if Vector3(tb.x, 0, tb.z).length() > 0.1 else Vector3(1, 0, 0)
+		shots.append({"name": "14_tree_trunk", "pos": tb + Vector3(0, 1.4, 0) + L.track_dir() * 3.2 + L.track_normal() * signf(L.rail_s(tb)) * 1.5, "look": tb + Vector3(0, 2.6, 0)})
+		shots.append({"name": "15_tree_crown", "pos": tb + Vector3(0, 1.6, 0) + L.track_dir() * 1.6, "look": tb + Vector3(0, 6.5, 0) - L.track_normal() * signf(L.rail_s(tb)) * 2.0})
+	shots.append({"name": "16_window_close", "pos": L.rail_to_world(-21.0, -11.2, 2.6), "look": L.rail_to_world(-23.0, -13.4, 3.9)})
 	return shots
 
 ## Called by the verify harness as each QC camera is placed.
@@ -244,11 +261,11 @@ func _reflection_probes() -> void:
 	# 5 along the main road, 10 along the railway corridor + both alleys.
 	for k in 5:
 		var z := -52.0 + 26.0 * k
-		Atmosphere.add_reflection_probe(self, Vector3(0, 4.5, z), Vector3(14.5, 11, 31), false, 0.9, 3.0)
+		Atmosphere.add_reflection_probe(self, Vector3(0, 4.5, z), Vector3(14.5, 11, 31), false, 0.65, 3.0)
 	for zs: float in [-1.0, 1.0]:
 		for k in 5:
 			var xr := -50.0 + 25.0 * k
-			var rp := Atmosphere.add_reflection_probe(self, L.rail_to_world(xr, zs * 6.9, 4.0), Vector3(30, 9, 14.6), false, 0.85, 3.0)
+			var rp := Atmosphere.add_reflection_probe(self, L.rail_to_world(xr, zs * 6.9, 4.0), Vector3(30, 9, 14.6), false, 0.6, 3.0)
 			rp.rotation.y = deg_to_rad(L.TRACK_ANGLE_DEG)
 			rp.position = L.rail_to_world(xr, zs * 6.9, 4.0)
 

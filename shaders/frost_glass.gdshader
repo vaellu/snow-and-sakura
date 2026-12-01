@@ -11,7 +11,7 @@ uniform sampler2D cell_tex : hint_default_white, filter_linear_mipmap, repeat_en
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform vec3 haze_color : source_color = vec3(1.0, 0.82, 0.62);
 uniform float haze_glow = 0.25;
-uniform float frost_amount = 1.0;
+uniform float frost_amount = 0.75;
 
 void fragment() {
 	vec2 uv = UV;
@@ -20,11 +20,19 @@ void fragment() {
 	float edge = min(min(uv.x, sz.x - uv.x), min(uv.y, sz.y - uv.y));
 	float n = texture(detail_tex, uv * 0.7).r;
 	float n2 = texture(detail_tex, uv * 3.1 + 0.4).r;
-	// fern-like frost crystals growing from the frame, denser at the bottom
-	float reach = 0.16 + 0.12 * (1.0 - n01.y) + (n - 0.5) * 0.25 + (n2 - 0.5) * 0.1;
-	float frost = (1.0 - smoothstep(reach - 0.05, reach + 0.02, edge)) * frost_amount;
-	// condensation haze, wiped clearer in the middle
-	float haze = 0.35 + 0.35 * smoothstep(0.6, 0.0, n01.y) + 0.25 * n;
+	// ice crystals: feathery growth from the two bottom corners and a thin
+	// band along the sill, broken up by fine crystal structure (cell noise)
+	float cb = min(length(uv), length(vec2(sz.x - uv.x, uv.y)));
+	float ct = min(length(vec2(uv.x, sz.y - uv.y)), length(sz - uv));
+	float cell = texture(cell_tex, uv * 5.5).r;
+	float fern = smoothstep(0.15, 0.55, n2 + (0.35 - cell) * 0.6);
+	float reach_b = 0.26 + 0.12 * (n - 0.5);
+	float frost = (1.0 - smoothstep(reach_b * 0.35, reach_b, cb)) * fern;
+	frost = max(frost, (1.0 - smoothstep(reach_b * 0.12, reach_b * 0.4, ct)) * fern * 0.6);
+	frost = max(frost, (1.0 - smoothstep(0.015, 0.05 + 0.03 * n, uv.y)) * (0.5 + 0.5 * fern));
+	frost *= frost_amount;
+	// condensation haze: denser low down, a wiped clearer zone at eye height
+	float haze = 0.25 + 0.3 * smoothstep(0.55, 0.0, n01.y) + 0.15 * n;
 	// droplets
 	float c = texture(cell_tex, uv * 1.6).r;
 	float drop = (1.0 - smoothstep(0.06, 0.14, c)) * (1.0 - frost) * step(0.45, n2);
@@ -39,8 +47,8 @@ void fragment() {
 	vec3 glass = bg * mix(0.92, 0.75, haze);
 	glass += haze_color * haze * haze_glow * (1.0 - frost);
 	EMISSION = glass * (1.0 - frost * 0.85);
-	ALBEDO = mix(vec3(0.03), vec3(0.88, 0.92, 0.97), frost * (0.7 + 0.3 * n2));
-	ROUGHNESS = mix(0.05, 0.75, max(frost, haze * 0.3));
+	ALBEDO = mix(vec3(0.03), vec3(0.72, 0.78, 0.84), frost * (0.55 + 0.35 * n2));
+	ROUGHNESS = mix(0.12, 0.55, max(frost, haze * 0.4));
 	SPECULAR = 0.6;
 	ALPHA = 1.0;
 }

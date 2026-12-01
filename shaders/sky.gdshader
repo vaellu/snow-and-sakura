@@ -14,14 +14,26 @@ uniform vec3 moon_dir = vec3(0.45, 0.42, 0.79);
 uniform float cloud_amount = 0.42;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// smooth gradient noise (quintic fade, sin-free hash) and an fbm whose
+// octaves are rotated, so no lattice-aligned facets show up in the cirrus
+vec2 hash22(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.xx + p3.yz) * p3.zy) * 2.0 - 1.0;
+}
 float vnoise(vec2 p) {
 	vec2 i = floor(p); vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	float a = dot(hash22(i), f);
+	float b = dot(hash22(i + vec2(1, 0)), f - vec2(1, 0));
+	float c = dot(hash22(i + vec2(0, 1)), f - vec2(0, 1));
+	float d = dot(hash22(i + vec2(1, 1)), f - vec2(1, 1));
+	return 0.5 + 0.7 * mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 float fbm(vec2 p) {
 	float v = 0.0; float a = 0.5;
-	for (int i = 0; i < 5; i++) { v += a * vnoise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
+	mat2 rot = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+	for (int i = 0; i < 5; i++) { v += a * vnoise(p); p = rot * p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
 	return v;
 }
 
@@ -47,7 +59,7 @@ void sky() {
 
 	if (h > 0.0) {
 		// cirrus streaks
-		vec2 cp = d.xz / (h + 0.2) * 1.1;
+		vec2 cp = d.xz / (h + 0.35) * 1.1;   // gentler stretch toward the horizon
 		vec2 warp = vec2(fbm(cp * 0.7 + 3.0), fbm(cp * 0.7 + 7.0)) - 0.5;
 		float c = fbm(cp * vec2(0.8, 1.5) + warp * 1.2 + vec2(TIME * 0.002, 0.0));
 		c = smoothstep(1.0 - cloud_amount, 1.0, c) * smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.5, 0.9, h));

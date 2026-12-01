@@ -40,6 +40,10 @@ var shop_index := 0
 var building_count := 0
 var interior_lights := 0
 var rows: Array[Dictionary] = []
+## Set by world before build: the hero izakaya's transform and size.
+var hero_xf := Transform3D.IDENTITY
+var hero_w := 0.0
+var hero_d := 0.0
 var fence_runs := 0
 var gap_fills := 0
 var blocker_count := 0
@@ -47,6 +51,7 @@ var gap_spots: Array[Dictionary] = []
 
 # per-building state
 var _b: Node3D
+var _wall_mat := "plaster"
 var _door_lo := 0.0
 var _door_hi := 0.0
 var _mbs: Dictionary = {}
@@ -65,6 +70,8 @@ func _build_all() -> void:
 	root.add_child(town)
 	_rail_rows()
 	_road_rows()
+	if hero_w > 0.0:
+		_hero_annex()
 	_back_rows()
 	_fence_rows()
 	_blockers()
@@ -106,9 +113,31 @@ func _road_row_frame(sx: float) -> Transform3D:
 
 ## Place a continuous machinami along one facade line. Most lots are flush;
 ## an occasional narrow service gap is left (and later fenced off).
+## Along-row intervals occupied by reserved buildings that sit on this
+## facade line (so neighbours can be snapped flush against them).
+func _reserved_intervals(frame: Transform3D) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var inv := frame.affine_inverse()
+	for fp in reserved:
+		var lo := INF
+		var hi := -INF
+		var on_line := false
+		for p in fp:
+			var lp := inv * Vector3(p.x, 0, p.y)
+			lo = minf(lo, lp.x)
+			hi = maxf(hi, lp.x)
+			if absf(lp.z) < 0.6:
+				on_line = true
+		if on_line:
+			out.append(Vector2(lo, hi))
+	return out
+
 func _place_row(frame: Transform3D, shop_chance: float, wide: bool) -> void:
 	var u := -64.0
 	var covered: Array[Vector2] = []
+	var held := _reserved_intervals(frame)
+	for r in held:
+		covered.append(r)
 	while u < 64.0:
 		var shop := rng.randf() < shop_chance
 		var w: float
@@ -117,6 +146,19 @@ func _place_row(frame: Transform3D, shop_chance: float, wide: bool) -> void:
 		else:
 			w = rng.randf_range(5.2, 7.6) if not shop else rng.randf_range(6.5, 9.0)
 		var d := rng.randf_range(8.5, 10.5) if wide else rng.randf_range(8.0, 9.0)
+		# a reserved building ahead: end this lot flush against it, or jump to
+		# its far wall so the next lot starts flush on the other side
+		var jumped := false
+		for r in held:
+			if u < r.y and u + w > r.x:
+				if r.x - u >= 4.6:
+					w = r.x - u
+				else:
+					u = r.y
+					jumped = true
+				break
+		if jumped:
+			continue
 		var xf := frame * Transform3D(Basis(), Vector3(u + w * 0.5, 0, 0))
 		if _fits(xf, w, d, -0.03):
 			if shop:
@@ -124,8 +166,8 @@ func _place_row(frame: Transform3D, shop_chance: float, wide: bool) -> void:
 			else:
 				_machiya(xf, w, d, true)
 			covered.append(Vector2(u, u + w))
-			var gap := 0.0 if rng.randf() < 0.8 else rng.randf_range(0.45, 0.75)
-			u += w + gap
+			# continuous machinami: every lot shares a party wall with the next
+			u += w
 		else:
 			u += 0.25
 	rows.append({"frame": frame, "covered": covered})
@@ -164,6 +206,7 @@ func _fence_rows() -> void:
 	var caps := MB.new()
 	var base := MB.new()
 	var clutter := MB.new()
+	var infill := MB.new()
 	var body := StaticBody3D.new()
 	body.name = "KurobeiColliders"
 	body.set_meta("surface", "snow")
@@ -183,7 +226,7 @@ func _fence_rows() -> void:
 			gaps.append(Vector2(cur, 66.0))
 		for g in gaps:
 			var narrow := g.y - g.x < 0.85
-			var v := -0.32 if narrow else -0.08
+			var v := -0.02 if narrow else -0.08
 			var run_start := INF
 			var t := g.x - 0.05
 			while t <= g.y + 0.06:
@@ -195,12 +238,14 @@ func _fence_rows() -> void:
 				if (not ok or last) and run_start != INF:
 					var run_end := t if not ok else g.y + 0.05
 					if run_end - run_start > 0.12:
-						_kurobei(frame, run_start, run_end, v, boards, caps, base, body)
 						if narrow:
-							_gap_clutter(frame, (run_start + run_end) * 0.5, clutter, g.y - g.x)
+							# a sliver between two houses: close it with a flush plaster
+							# infill wall (reads as a shared party wall), not a fence
+							_infill(frame, run_start, run_end, v, infill, caps, body)
 							gap_fills += 1
 							gap_spots.append({"pos": frame * Vector3((run_start + run_end) * 0.5, 0, 0), "normal": frame.basis.z})
 						else:
+							_kurobei(frame, run_start, run_end, v, boards, caps, base, body)
 							fence_runs += 1
 					run_start = INF
 				t += 0.1
@@ -208,6 +253,20 @@ func _fence_rows() -> void:
 	caps.to_instance(town, Mats.surface("roof_kawara"), "KurobeiCaps")
 	base.to_instance(town, Mats.surface("concrete"), "KurobeiBase")
 	clutter.to_instance(town, Mats.surface("vertex_paint", {"snow_threshold": 0.6}), "GapClutter")
+	infill.to_instance(town, Mats.surface("plaster"), "PartyWallInfill")
+
+func _infill(frame: Transform3D, a: float, b: float, v: float, mb: MB, caps: MB, body: StaticBody3D) -> void:
+	var h := 3.1
+	var flen := b - a + 0.08
+	var xf := frame * Transform3D(Basis(), Vector3((a + b) * 0.5, 0, v - 0.2))
+	mb.box(xf * Transform3D(Basis(), Vector3(0, h * 0.5, 0)), Vector3(flen, h, 0.4))
+	caps.box(xf * Transform3D(Basis(), Vector3(0, h + 0.05, 0.02)), Vector3(flen + 0.04, 0.1, 0.5))
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(flen, h, 0.4)
+	cs.shape = bs
+	cs.transform = xf * Transform3D(Basis(), Vector3(0, h * 0.5, 0))
+	body.add_child(cs)
 
 func _kurobei(frame: Transform3D, a: float, b: float, v: float, boards: MB, caps: MB, base: MB, body: StaticBody3D) -> void:
 	var h := 2.1
@@ -413,7 +472,7 @@ func _gable_roof(w: float, d: float, wall_h: float, overhang: float, mat := "roo
 	for ex: float in [-1.0, 1.0]:
 		roof.box(Transform3D(Basis(), Vector3(ex * (w * 0.5 + 0.25), ridge_y + 0.2, -d * 0.5)), Vector3(0.16, 0.48, 0.42))
 	# gable triangles
-	var gable := _m("plaster")
+	var gable := _m(_wall_mat)
 	for ex: float in [-1.0, 1.0]:
 		var gx := ex * w * 0.5
 		gable.tri(Vector3(gx, wall_h, 0), Vector3(gx, wall_h, -d), Vector3(gx, ridge_y, -d * 0.5), Vector3(ex, 0, 0),
@@ -446,10 +505,16 @@ func _machiya(xf: Transform3D, w: float, d: float, detailed: bool) -> void:
 	var tint: Color = PLASTER_TINTS[rng.randi() % PLASTER_TINTS.size()]
 	var wood := "wood_bengara" if rng.randf() < 0.35 else "wood_dark"
 	# main body (plaster), slight inset so the facade sits in front
-	_m("plaster").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, 0, -d), Vector3(w * 0.5, wall_h, -0.12), tint)
+	# wall finish variety: lime plaster, clay with straw, half-timbering
+	_wall_mat = ["plaster", "shikkui_warm", "tsuchikabe", "half_timber", "half_timber_ochre"][rng.randi() % 5]
+	if _wall_mat == "tsuchikabe" or _wall_mat == "half_timber_ochre":
+		tint = Color.WHITE
+	_m(_wall_mat).box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, 0, -d), Vector3(w * 0.5, wall_h, -0.12), tint)
 	# wooden wainscot on the side walls
+	var base_mat: String = ["wood_siding", "yakisugi", "namako", "wood_siding"][rng.randi() % 4]
+	var base_h := 1.25 if base_mat == "namako" else 1.0
 	for ex: float in [-1.0, 1.0]:
-		_m("wood_siding").box_minmax(Transform3D.IDENTITY, Vector3(ex * w * 0.5 - 0.03, 0, -d), Vector3(ex * w * 0.5 + 0.03, 1.0, -0.12))
+		_m(base_mat).box_minmax(Transform3D.IDENTITY, Vector3(ex * w * 0.5 - 0.03, 0, -d), Vector3(ex * w * 0.5 + 0.03, base_h, -0.12))
 	# stone plinth
 	_m("concrete").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, 0, -0.2), Vector3(w * 0.5, 0.16, 0.06))
 	# ground floor facade: posts, beam, lattice, entrance
@@ -528,7 +593,7 @@ func _machiya(xf: Transform3D, w: float, d: float, detailed: bool) -> void:
 	var uy := h1 + 0.3
 	if upper < 0.5:
 		# mushiko-mado: plaster front with slatted openings
-		_m("plaster").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, uy, -0.12), Vector3(w * 0.5, wall_h, 0.02), tint)
+		_m(_wall_mat).box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, uy, -0.12), Vector3(w * 0.5, wall_h, 0.02), tint)
 		var nwin := maxi(1, int(w / 2.6))
 		for i in nwin:
 			var cxw := -w * 0.5 + w / nwin * (i + 0.5)
@@ -574,8 +639,10 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 	var top := gh + fh * (floors - 1)
 	var tints := [Color(1, 1, 1), Color(0.95, 0.9, 0.82), Color(0.82, 0.84, 0.88), Color(0.9, 0.82, 0.74), Color(0.75, 0.72, 0.68)]
 	var tint: Color = tints[rng.randi() % tints.size()]
-	var tiled := rng.randf() < 0.4
-	var wall := "concrete_tile" if tiled else "concrete"
+	# facade finish variety: cast concrete, sprayed mortar, glazed mosaic tile
+	var wall: String = ["concrete", "mortar", "mosaic_brown", "mosaic_beige", "mosaic_green", "concrete_tile", "mortar"][rng.randi() % 7]
+	if wall.begins_with("mosaic"):
+		tint = Color.WHITE
 	_m(wall).box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, 0, -d), Vector3(w * 0.5, top, -0.1), tint)
 	# parapet + roof slab + rooftop snow
 	_m("concrete").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, top, -d), Vector3(w * 0.5, top + 0.55, -d + 0.15), tint)
@@ -747,9 +814,13 @@ var _prop_tag := "prop"
 ## little to either side) must be walkable, otherwise a fence or a
 ## neighbouring row would cut through them.
 func _corner_blocked(lx: float) -> bool:
-	for dx: float in [-0.3, 0.0, 0.3]:
-		if _in_building_zone(_b.transform * Vector3(lx + dx, 0, 0.35)):
-			return true
+	var cw := _b.transform * Vector3(lx, 0, 0.2)
+	if absf(cw.x) < L.STREET_EDGE + 1.5 and absf(L.rail_s(cw)) < L.ROW_NEAR + 1.5:
+		return true      # street corners: kurobei and two facade lines meet here
+	for dx: float in [-0.6, -0.3, 0.0, 0.3, 0.6]:
+		for dz: float in [0.12, 0.35]:
+			if _in_building_zone(_b.transform * Vector3(lx + dx, 0, dz)):
+				return true
 	return false
 
 ## A prop circle must lie entirely on walkable ground (street side of every
@@ -771,7 +842,7 @@ func _details(w: float, d: float, h: float, kind := "machiya") -> void:
 		for side: float in [sgn, -sgn]:
 			var px := (w * 0.5 - 0.15) * side
 			var pw := _b.transform * Vector3(px, 0, 0.14)
-			if Occ.is_free(pw, 0.1, 0.0, 2.9, 0.04) and not _corner_blocked(px):
+			if Occ.is_free(pw, 0.1, 0.0, 2.9, 0.04) and not _corner_blocked(px) and not _touches_building_zone(pw + _b.transform.basis.z * 0.1, 0.16):
 				_m("metal_galv").cylinder(Transform3D(Basis(), Vector3(px, 0.0, 0.12)), 0.045, 0.045, 2.85, 8, Color.WHITE, true, false)
 				_m("metal_galv").box(Transform3D(Basis(), Vector3(px, 0.08, 0.2)), Vector3(0.1, 0.06, 0.2))
 				Occ.add(pw, 0.1, 0.0, 2.9, "downpipe")
@@ -893,3 +964,163 @@ func _lattice_multimesh() -> void:
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		town.add_child(mmi)
+
+# ==========================================================================
+## The izakaya is aligned to the alley, the road houses to the road, which
+## leaves a wedge at the corner. Instead of a fence, a low wooden lean-to
+## storehouse (with the vending machines in front) fills it exactly: its
+## street wall continues the road facade, its side shares the izakaya wall.
+func _hero_annex() -> void:
+	var a := hero_xf * Vector3(-hero_w * 0.5, 0, 0)            # front-west corner
+	var b := hero_xf * Vector3(-hero_w * 0.5, 0, -hero_d)      # back-west corner
+	var sgn := signf(a.x)
+	var x0 := sgn * (L.STREET_EDGE + 0.2)
+	var dir := hero_xf.basis.x
+	var c := a + dir * ((x0 - a.x) / dir.x)                   # road line meets the alley facade
+	# which road-row lot is the nearest neighbour beyond the izakaya?
+	var road_row: Dictionary = {}
+	for r: Dictionary in rows:
+		var f: Transform3D = r["frame"]
+		if absf(f.origin.x - x0) < 0.01:
+			road_row = r
+	var zs := signf(b.z - a.z)                                 # direction away from the alley
+	var z_end := b.z
+	if not road_row.is_empty():
+		var best := INF
+		var f: Transform3D = road_row["frame"]
+		for iv: Vector2 in road_row["covered"]:
+			for e in [iv.x, iv.y]:
+				var wz := (f * Vector3(float(e), 0, 0)).z
+				if (wz - c.z) * zs > 0.5 and absf(wz - c.z) < best and absf(wz - c.z) < 14.0:
+					best = absf(wz - c.z)
+					z_end = wz
+	# polygon (world XZ): c -> a -> (izakaya wall, clipped) -> road line
+	var poly := PackedVector3Array([c, a])
+	if (z_end - b.z) * zs > 0.05:
+		poly.append(b)
+		poly.append(Vector3(b.x, 0, z_end))
+	else:
+		var t := (z_end - a.z) / (b.z - a.z)
+		poly.append(a.lerp(b, clampf(t, 0.0, 1.0)))
+	poly.append(Vector3(x0, 0, z_end))
+	var fp := PackedVector2Array()
+	for v in poly:
+		fp.append(Vector2(v.x, v.z))
+	footprints.append(fp)
+	# register coverage so no fence or blocker is generated across it
+	var rf: Transform3D = road_row["frame"] if not road_row.is_empty() else Transform3D.IDENTITY
+	if not road_row.is_empty():
+		var u0 := (rf.affine_inverse() * c).x
+		var u1 := (rf.affine_inverse() * Vector3(x0, 0, z_end)).x
+		(road_row["covered"] as Array[Vector2]).append(Vector2(minf(u0, u1), maxf(u0, u1)))
+	for r: Dictionary in rows:
+		var f: Transform3D = r["frame"]
+		var lc := f.affine_inverse() * c
+		var la := f.affine_inverse() * a
+		if absf(lc.z) < 0.3 and absf(la.z) < 0.3:
+			(r["covered"] as Array[Vector2]).append(Vector2(minf(lc.x, la.x) - 0.05, maxf(lc.x, la.x) + 0.05))
+	_build_annex(poly, x0, sgn, c, z_end)
+
+func _build_annex(poly: PackedVector3Array, x0: float, sgn: float, c: Vector3, z_end: float) -> void:
+	var node := Node3D.new()
+	node.name = "IzakayaAnnex"
+	town.add_child(node)
+	var boards := MB.new()
+	var plaster := MB.new()
+	var roofm := MB.new()
+	var snow := MB.new()
+	var trim := MB.new()
+	var h_lo := 2.45        # eave at the street
+	var h_hi := 3.0         # against the izakaya wall
+	var xmax := -INF
+	var xmin := INF
+	for v in poly:
+		xmax = maxf(xmax, absf(v.x))
+		xmin = minf(xmin, absf(v.x))
+	var height := func(p: Vector3) -> float:
+		return lerpf(h_lo, h_hi, clampf((absf(p.x) - xmin) / maxf(xmax - xmin, 0.01), 0.0, 1.0))
+	var n := poly.size()
+	var cen := Vector3.ZERO
+	for v in poly:
+		cen += v
+	cen /= n
+	# walls on every edge except the one shared with the izakaya
+	for i in n:
+		var p0 := poly[i]
+		var p1 := poly[(i + 1) % n]
+		if i == 1:
+			continue          # a -> b runs along the izakaya's west wall
+		var outward := (Vector3(p0.x + p1.x, 0, p0.z + p1.z) * 0.5 - cen)
+		var street := absf(p0.x - x0) < 0.01 and absf(p1.x - x0) < 0.01
+		var mb := boards if street else plaster
+		var h0: float = height.call(p0)
+		var h1: float = height.call(p1)
+		mb.quad_auto(p0, p1, p1 + Vector3(0, h1, 0), p0 + Vector3(0, h0, 0), outward)
+		# stone plinth
+		trim.quad_auto(p0 + outward.normalized() * 0.03, p1 + outward.normalized() * 0.03, p1 + outward.normalized() * 0.03 + Vector3(0, 0.25, 0), p0 + outward.normalized() * 0.03 + Vector3(0, 0.25, 0), outward)
+	# roof: the polygon raised to the lean-to heights, overhanging the street
+	var over := Vector3(-sgn * 0.45, 0, 0)
+	var top := PackedVector3Array()
+	for v in poly:
+		var q: Vector3 = v + (over if absf(v.x - x0) < 0.01 else Vector3.ZERO)
+		q.y = height.call(v) + 0.06 - (0.12 if absf(v.x - x0) < 0.01 else 0.0)
+		top.append(q)
+	for i in range(1, n - 1):
+		roofm.tri(top[0], top[i], top[i + 1], Vector3.UP)
+		roofm.tri(top[0] - Vector3(0, 0.08, 0), top[i] - Vector3(0, 0.08, 0), top[i + 1] - Vector3(0, 0.08, 0), Vector3.DOWN)
+		snow.tri(top[0] + Vector3(0, 0.1, 0), top[i] + Vector3(0, 0.1, 0), top[i + 1] + Vector3(0, 0.1, 0), Vector3.UP)
+	for i in n:
+		var t0 := top[i]
+		var t1 := top[(i + 1) % n]
+		roofm.quad_auto(t0, t1, t1 - Vector3(0, 0.08, 0), t0 - Vector3(0, 0.08, 0), Vector3((t0.x + t1.x) * 0.5, 0, (t0.z + t1.z) * 0.5) - cen)
+		snow.quad_auto(t0 + Vector3(0, 0.1, 0), t1 + Vector3(0, 0.1, 0), t1, t0, Vector3((t0.x + t1.x) * 0.5, 0, (t0.z + t1.z) * 0.5) - cen)
+	# street wall details: storehouse door, barred window, eave fascia
+	var zl := absf(z_end - c.z)
+	var zdir := signf(z_end - c.z)
+	var face := Vector3(-sgn, 0, 0)
+	var basis := Basis.looking_at(-face, Vector3.UP)
+	if zl > 2.6:
+		var dz := c.z + zdir * minf(1.4, zl * 0.3)
+		trim.box(Transform3D(basis, Vector3(x0 - sgn * 0.04, 1.0, dz)), Vector3(1.1, 2.0, 0.06), Color(0.32, 0.22, 0.14))
+		trim.box(Transform3D(basis, Vector3(x0 - sgn * 0.05, 2.05, dz)), Vector3(1.3, 0.1, 0.1), Color(0.2, 0.14, 0.09))
+	if zl > 4.8:
+		var wz := c.z + zdir * (zl - 1.3)
+		trim.box(Transform3D(basis, Vector3(x0 - sgn * 0.03, 1.75, wz)), Vector3(0.9, 0.6, 0.04), Color(0.05, 0.05, 0.05))
+		for k in 6:
+			trim.box(Transform3D(basis, Vector3(x0 - sgn * 0.06, 1.75, wz - 0.375 + k * 0.15)), Vector3(0.03, 0.62, 0.03), Color(0.35, 0.25, 0.16))
+	boards.to_instance(node, Mats.surface("yakisugi"), "AnnexBoards")
+	plaster.to_instance(node, Mats.surface("plaster"), "AnnexPlaster")
+	roofm.to_instance(node, Mats.surface("roof_kawara"), "AnnexRoof")
+	snow.to_instance(node, Mats.surface("snow"), "AnnexSnow")
+	trim.to_instance(node, Mats.surface("vertex_paint", {"pattern": 1, "pattern_size": 0.12, "roughness": 0.8}), "AnnexTrim")
+	var body := StaticBody3D.new()
+	body.set_meta("surface", "snow")
+	node.add_child(body)
+	var pts := PackedVector3Array()
+	for v in poly:
+		pts.append(v)
+		pts.append(v + Vector3(0, h_hi, 0))
+	var cs := CollisionShape3D.new()
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = pts
+	cs.shape = shape
+	body.add_child(cs)
+	# vending machines on the sidewalk in front of the street wall
+	var placed := 0
+	var z := c.z + zdir * 0.9
+	while placed < 2 and absf(z - c.z) < zl - 0.6:
+		var y := Terrain.sidewalk_collision_height(x0 - sgn * 0.95, z)
+		var vxf2 := Transform3D(Basis(Vector3.UP, -sgn * PI * 0.5), Vector3(sgn * (L.STREET_EDGE - 0.75), y, z))
+		var ok := true
+		for ox: float in [-0.25, 0.25]:
+			if not Occ.is_free(vxf2 * Vector3(ox, 0, -0.37), 0.4, 0.0, 1.9, 0.03):
+				ok = false
+		if ok:
+			Props.vending_machine(town, vxf2, 2 + placed, float(placed + 7))
+			for ox: float in [-0.25, 0.25]:
+				Occ.add(vxf2 * Vector3(ox, 0, -0.37), 0.4, 0.0, 1.9, "vending")
+			placed += 1
+			z += zdir * 1.05
+		else:
+			z += zdir * 0.25
+	print("[Town] izakaya annex: %.1f m street frontage, %d vending machines" % [zl, placed])

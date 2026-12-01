@@ -55,7 +55,7 @@ void fragment() {
 	if (type < 0.15) {
 		// dark glass with a faint cold interior
 		alb = vec3(0.015, 0.017, 0.022);
-		rough = 0.04 + 0.05 * d;
+		rough = 0.08 + 0.06 * d;
 		emis = vec3(0.004, 0.005, 0.008) * (0.5 + d);
 		// central mullion
 		frame = max(frame, step(abs(uv.x - sz.x * 0.5), 0.02));
@@ -114,7 +114,7 @@ void fragment() {
 	}
 
 	// snow on the sill / lower frame
-	float sill_snow = step(uv.y, 0.05) * step(0.6, d);
+	float sill_snow = 0.0;
 	ALBEDO = mix(alb, frame_color, frame);
 	ALBEDO = mix(ALBEDO, vec3(0.85, 0.88, 0.93), sill_snow);
 	EMISSION = emis * emission_scale * (1.0 - frame) * (1.0 - sill_snow);
@@ -122,5 +122,5 @@ void fragment() {
 	METALLIC = metal;
 	// lit shop glass reflects only faintly against its bright interior (keeps
 	// the sky's afterglow from blooming into a ball on the pane)
-	SPECULAR = (type >= 0.45 && type < 0.75) ? 0.18 : 0.5;
+	SPECULAR = (type >= 0.45 && type < 0.75) ? 0.18 : (type < 0.15 ? 0.32 : 0.4);
 }

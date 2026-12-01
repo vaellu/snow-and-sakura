@@ -277,10 +277,7 @@ func _entrance_lanterns(town: Node3D) -> void:
 
 func _vending() -> void:
 	var izx := L.rail_xform() * Transform3D(Basis(), Vector3(8.9, 0, -L.ROW_NEAR))
-	var spots: Array[Transform3D] = [
-		izx * Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-5.8, 0.0, -1.4)),
-		izx * Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-5.8, 0.0, -2.5)),
-	]
+	var spots: Array[Transform3D] = []   # the izakaya-corner pair is placed by the annex (town.gd)
 	# a pair on each main-road sidewalk, backs against the building fronts
 	for zz: float in [26.0, -31.0]:
 		var sx := -1.0 if zz > 0.0 else 1.0
@@ -290,7 +287,7 @@ func _vending() -> void:
 			spots.append(Transform3D(Basis(Vector3.UP, -sx * PI * 0.5), Vector3(sx * 5.65, y, z)))
 	var bins := MB.new()
 	for i in spots.size():
-		Props.vending_machine(node, spots[i], i + (2 if i > 1 else 0), float(i))
+		Props.vending_machine(node, spots[i], i, float(i))
 		# two circles approximate the 1.0 x 0.74 m cabinet
 		for ox: float in [-0.25, 0.25]:
 			Occ.add(spots[i] * Vector3(ox, 0, -0.37), 0.4, 0.0, 1.9, "vending")

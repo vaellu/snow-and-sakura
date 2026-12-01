@@ -12,7 +12,7 @@ const Occ := preload("res://scripts/proc/occupancy.gd")
 const BLOSSOM := preload("res://shaders/blossom.gdshader")
 const PETAL := preload("res://shaders/petal.gdshader")
 
-const MAX_DEPTH := 6
+const MAX_DEPTH := 7
 
 var rng := RandomNumberGenerator.new()
 var bark: MB
@@ -21,6 +21,7 @@ var card_var: Array[float] = []
 var crown_center := Vector3.ZERO
 var tree_count := 0
 var canopy_points: Array[Vector3] = []   # world positions (petal emitters)
+var tree_bases: Array[Vector3] = []      # world trunk bases (QC cameras)
 var ground_petals: Array[Transform3D] = []
 var card_instances: Array[MultiMeshInstance3D] = []
 
@@ -86,6 +87,7 @@ func build_trees(root: Node3D) -> Node3D:
 			base.x += 0.35 * (1.0 if tries % 2 == 0 else -1.0) * (tries + 1)
 			tries += 1
 		Occ.add(rx * base, 0.42, 0.0, 3.2, "trunk")
+		tree_bases.append(rx * base)
 		_tree(node, rx, base, Vector3(0, 0, -zs))
 	print("[Sakura] %d trees, %d blossom cards" % [tree_count, _total_cards])
 	return node
@@ -101,11 +103,12 @@ func _tree(parent: Node3D, frame: Transform3D, base: Vector3, lean_dir: Vector3,
 	crown_center = base + dir * 3.2 * scale + Vector3(0, 2.2 * scale, 0)
 	_grow(frame, base + Vector3(0, -0.2, 0), dir, 3.1 * scale, 0.3 * scale, 0)
 	# root flare
-	for i in 5:
-		var a := TAU * i / 5.0 + rng.randf() * 0.5
+	for i in 7:
+		var a := TAU * i / 7.0 + rng.randf() * 0.4
 		var rd := Vector3(cos(a), 0, sin(a))
-		var pts := PackedVector3Array([base + Vector3(0, 0.5, 0), base + rd * 0.35 + Vector3(0, 0.12, 0), base + rd * 0.7 + Vector3(0, -0.05, 0)])
-		bark.tube(pts, PackedFloat32Array([0.18 * scale, 0.1 * scale, 0.03]), 6)
+		var reach := rng.randf_range(0.45, 0.75)
+		var pts := PackedVector3Array([base + Vector3(0, 0.55, 0) + rd * 0.05, base + rd * 0.24 + Vector3(0, 0.12, 0), base + rd * reach * 0.7 + Vector3(0, -0.06, 0), base + rd * reach + Vector3(0, -0.2, 0)])
+		bark.tube(pts, PackedFloat32Array([0.19 * scale, 0.12 * scale, 0.07 * scale, 0.03]), 10, Color.WHITE, false)
 	var t := Node3D.new()
 	t.name = "SomeiYoshino_%d" % tree_count
 	t.transform = frame
@@ -181,41 +184,61 @@ func _pruned(frame: Transform3D, p: Vector3) -> bool:
 		return true      # headroom over the alley
 	return false
 
-func _grow(frame: Transform3D, p: Vector3, dir: Vector3, length: float, radius: float, depth: int) -> void:
-	var pts := PackedVector3Array([p])
-	var rads := PackedFloat32Array([radius])
-	var steps := 4 if depth < 3 else 3
+func _grow(frame: Transform3D, p: Vector3, dir: Vector3, length: float, radius: float, depth: int,
+		parent_dir := Vector3.ZERO, parent_r := 0.0) -> void:
+	var steps := 6 if depth == 0 else (5 if depth < 3 else (4 if depth < 5 else 3))
+	var end_r := radius * (0.72 if depth == 0 else 0.6)
+	var pts := PackedVector3Array()
+	var rads := PackedFloat32Array()
+	# Joint: start inside the parent limb with a flared collar so the child
+	# grows out of the bark instead of floating at the parent's end ring.
+	if parent_r > 0.0:
+		pts.append(p - parent_dir * parent_r * 0.6)
+		rads.append(minf(parent_r * 0.92, radius * 1.45))
+	pts.append(p)
+	rads.append(radius * (1.18 if parent_r > 0.0 else 1.0))
 	var cur := p
 	var d := dir
-	var end_r := radius * (0.72 if depth == 0 else 0.62)
+	var gnarl := 0.16 + depth * 0.045
 	for i in steps:
-		var wob := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.4, 0.6), rng.randf_range(-1, 1)) * (0.18 + depth * 0.04)
+		var wob := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.4, 0.6), rng.randf_range(-1, 1)) * gnarl
 		# Somei Yoshino: spreading crown, tips droop slightly under the blossoms
 		var gravity := Vector3(0, -0.06 * depth, 0) if depth >= 3 else Vector3(0, 0.05, 0)
 		d = (d + wob + gravity).normalized()
 		cur += d * (length / steps)
 		pts.append(cur)
-		rads.append(lerpf(radius, end_r, float(i + 1) / steps))
+		var t := float(i + 1) / steps
+		rads.append(lerpf(radius, end_r, t))
 	if _pruned(frame, cur) and depth > 0:
 		return
-	var segs := 10 if depth == 0 else (8 if depth == 1 else (6 if depth < 4 else 4))
+	var segs := 12 if depth == 0 else (10 if depth == 1 else (8 if depth == 2 else (6 if depth < 5 else 4)))
 	bark.tube(pts, rads, segs, Color.WHITE, depth >= MAX_DEPTH - 1)
-	# blossoms along the outer branches
+	# knuckle at the fork: closes the open end ring where children diverge
+	if depth < MAX_DEPTH and end_r >= 0.02:
+		var kp := PackedVector2Array()
+		for k in 7:
+			var a := PI * float(k) / 6.0
+			kp.append(Vector2(sin(a) * end_r * 1.06, -cos(a) * end_r * 1.06))
+		bark.lathe(Transform3D(Basis(), cur), kp, maxi(segs - 2, 5))
+	# blossoms along the outer branches, each on its own short spur
 	if depth >= 3:
-		var n_along := 2 + depth
+		var n_along := 1 + depth
 		for k in n_along:
-			var t := rng.randf_range(0.3, 1.0)
-			var idx := int(t * (pts.size() - 1))
-			_cluster(pts[idx], 0.35 + 0.1 * depth, 2)
+			var t := rng.randf_range(0.35, 0.95)
+			var idx := clampi(int(t * (pts.size() - 1)), 1, pts.size() - 1)
+			var bp := pts[idx]
+			var sdir := (d.cross(Vector3.UP).normalized().rotated(d, rng.randf() * TAU) + Vector3(0, 0.6, 0)).normalized()
+			var spur_end := bp + sdir * rng.randf_range(0.12, 0.28)
+			bark.tube(PackedVector3Array([bp - sdir * rads[idx] * 0.5, spur_end]), PackedFloat32Array([0.012, 0.005]), 3, Color.WHITE, false)
+			_cluster(spur_end, 0.1, 2)
 	if depth >= MAX_DEPTH or end_r < 0.02:
-		_cluster(cur, 0.7, 9)
 		_twigs(cur, d)
 		return
-	var n_child := 3 if depth == 0 else (rng.randi_range(2, 3) if depth < 4 else 2)
+	var n_child := 3 if depth <= 1 else (rng.randi_range(2, 3) if depth < 4 else 2)
 	var base_az := rng.randf() * TAU
 	for c in n_child:
 		var az := base_az + TAU * c / n_child + rng.randf_range(-0.4, 0.4)
-		var spread := deg_to_rad(rng.randf_range(28.0, 48.0) if depth > 0 else rng.randf_range(35.0, 55.0))
+		var spread := deg_to_rad(rng.randf_range(26.0, 46.0) if depth > 0 else rng.randf_range(35.0, 55.0))
 		var side := d.cross(Vector3.UP)
 		if side.length() < 0.01:
 			side = Vector3.RIGHT
@@ -228,18 +251,22 @@ func _grow(frame: Transform3D, p: Vector3, dir: Vector3, length: float, radius: 
 		var nl := length * rng.randf_range(0.66, 0.82)
 		if depth == 0:
 			nl = length * rng.randf_range(0.95, 1.15)
-		_grow(frame, cur, nd, nl, end_r * rng.randf_range(0.7, 0.85), depth + 1)
+		# children leave from slightly below the tip so forks look grown, not stacked
+		var start := pts[pts.size() - 1].lerp(pts[pts.size() - 2], rng.randf_range(0.0, 0.35) if c > 0 else 0.0)
+		_grow(frame, start, nd, nl, end_r * rng.randf_range(0.7, 0.85), depth + 1, d, end_r)
 
+## Blossom cards hug the twig they sit on (centre within a few cm) and face
+## outward from the crown, so no cluster floats free of a branch.
 func _cluster(center: Vector3, radius: float, count: int) -> void:
 	for i in count:
-		var off := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.6, 0.8), rng.randf_range(-1, 1)).normalized() * radius * sqrt(rng.randf())
+		var off := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.5, 0.8), rng.randf_range(-1, 1)).normalized() * radius * sqrt(rng.randf())
 		var p := center + off
 		var out := (p - crown_center).normalized()
 		out = (out + Vector3(0, 0.6, 0) + Vector3(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5))).normalized()
 		var x := out.cross(Vector3.UP if absf(out.y) < 0.95 else Vector3.RIGHT).normalized()
 		x = x.rotated(out, rng.randf() * TAU)
 		var y := out.cross(x).normalized()
-		var s := rng.randf_range(0.42, 0.68)
+		var s := rng.randf_range(0.34, 0.52)
 		cards.append(Transform3D(Basis(x * s, y * s, out * s), p))
 		card_var.append(rng.randf())
 
@@ -262,12 +289,14 @@ func _ground_petal_multimesh(parent: Node3D) -> void:
 ## Fine twig sprays at the branch tips so the crown silhouette reads as
 ## branches + blossom rather than floating clusters.
 func _twigs(tip: Vector3, d: Vector3) -> void:
-	for k in rng.randi_range(3, 5):
-		var dir := (d + Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(-0.3, 0.6), rng.randf_range(-0.8, 0.8))).normalized()
-		var l := rng.randf_range(0.3, 0.65)
-		var mid := tip + dir * l * 0.5 + Vector3(0, rng.randf_range(-0.05, 0.08), 0)
+	for k in rng.randi_range(4, 6):
+		var dir := (d + Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(-0.2, 0.7), rng.randf_range(-0.8, 0.8))).normalized()
+		var l := rng.randf_range(0.3, 0.6)
+		var mid := tip + dir * l * 0.5 + Vector3(0, rng.randf_range(-0.04, 0.07), 0)
 		var end := tip + dir * l
-		bark.tube(PackedVector3Array([tip, mid, end]), PackedFloat32Array([0.014, 0.008, 0.003]), 3, Color.WHITE, false)
+		bark.tube(PackedVector3Array([tip - d * 0.01, mid, end]), PackedFloat32Array([0.016, 0.009, 0.004]), 4, Color.WHITE, false)
+		_cluster(end, 0.08, 2)
+		_cluster(mid, 0.06, 1)
 
 ## Drop fallen petals with physics raycasts so they rest exactly on whatever
 ## is underneath: snow banks, wet asphalt and puddles, kerbs, pavers, ballast.

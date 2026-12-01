@@ -52,6 +52,7 @@ uniform float rust = 0.0;           // rust blooms and streaks on metal
 uniform float moss = 0.0;           // moss / lichen in joints and troughs
 uniform float covers = 0.0;         // cast-iron utility lids in the sidewalk
 uniform float closeup = 0.3;        // extra fine grain within ~8 m of the camera
+uniform float charred = 0.0;        // yakisugi: charred cedar with alligator cracking
 
 varying vec3 v_wpos;
 varying vec3 v_wnrm;
@@ -189,6 +190,14 @@ void fragment() {
 		float grain_dx = texture(detail_tex, guv + vec2(0.004, 0.0)).r - grain;
 		float rings = texture(micro_tex, vec2(c * 3.0 + id * 3.1, op.y * 0.05)).r;
 		base = mix(albedo_b, albedo, grain) * (0.8 + 0.4 * hash11(id + 0.5));
+		if (charred > 0.0) {
+			// alligator-cracked char: deep black fissures, silvery sheen on the scales
+			float al = texture(crack_tex, vec2(c * 5.0 + id * 0.37, op.y * 1.4)).r;
+			float scale = smoothstep(0.0, 0.09, al);
+			base = mix(base * 0.25, base * (1.1 + 0.6 * grain), scale) * mix(1.0, 1.0, charred);
+			rough = mix(0.98, 0.5 + 0.2 * grain, scale);
+			ao *= mix(0.45, 1.0, scale);
+		}
 		base *= 0.82 + 0.36 * rings;
 		float gap = smoothstep(0.0, 0.05, f) * smoothstep(1.0, 0.95, f);
 		ao *= mix(0.35, 1.0, gap);
@@ -257,6 +266,91 @@ void fragment() {
 		base = mix(albedo_b, albedo, g1) * (0.7 + 0.6 * g2);
 		ao *= 0.45 + 0.55 * smoothstep(0.15, 0.6, g1);
 		porosity = 0.8;
+	} else if (pattern == 14) {
+		// Somei Yoshino bark: smooth grey-brown skin with horizontal lenticel
+		// dashes (tube UV: x around the limb, y along it in metres)
+		vec2 bu = UV;
+		float row = floor(bu.y * 9.0);
+		float band = fract(bu.y * 9.0);
+		float dash = step(0.45, fract(bu.x * 7.0 + hash11(row) * 3.0));
+		float lent = (1.0 - smoothstep(0.05, 0.11, abs(band - 0.5))) * dash;
+		float plates = texture(detail_tex, vec2(bu.x * 2.0, bu.y * 0.35)).r;
+		base = mix(albedo_b, albedo, smoothstep(0.25, 0.75, plates));
+		base = mix(base, vec3(0.3, 0.19, 0.14), lent * 0.75);
+		ao *= 1.0 - lent * 0.2;
+		onrm = normalize(onrm + vec3(0.0, (band - 0.5) * lent * 0.4, 0.0));
+	} else if (pattern >= 8 && pattern <= 13) {
+		vec2 q = vertical_face ? vec2(hcoord, op.y) : op.xz;
+		float sand = texture(micro_tex, q * 2.6).r;
+		if (pattern == 8 || pattern == 10) {
+			// shikkui lime plaster: soft curved trowel sweeps, fine sand, lime bloom
+			float sweep = texture(detail_tex, vec2(q.x * 0.8 + sin(q.y * 2.1 + q.x) * 0.18, q.y * 0.22)).r;
+			float bloom = texture(detail_tex, q * 0.11 + 0.7).r;
+			base = mix(albedo_b, albedo, clamp(0.6 + 0.35 * (sweep - 0.5) + 0.25 * (bloom - 0.5), 0.0, 1.0));
+			base *= 0.97 + 0.06 * sand;
+			onrm = normalize(onrm + haxis * (sweep - 0.5) * 0.1 * float(vertical_face));
+		}
+		if (pattern == 10 && vertical_face) {
+			// shinkabe half-timbering: posts every 1.82 m, rails (nuki) and sill
+			float px = fract(hcoord / 1.82 + 0.03);
+			float post_d = min(px, 1.0 - px) * 1.82;
+			float rail_d = min(min(abs(op.y - 0.95), abs(op.y - 2.8)), abs(op.y - 0.12));
+			float t_d = min(post_d - 0.06, rail_d - 0.055);
+			float timber = 1.0 - smoothstep(-0.004, 0.004, t_d);
+			float gr = texture(detail_tex, vec2(hcoord * 4.0, op.y * 0.35)).r;
+			vec3 wood = mix(vec3(0.07, 0.045, 0.03), vec3(0.2, 0.13, 0.08), gr);
+			base = mix(base, wood, timber);
+			rough = mix(rough, 0.62, timber);
+			// plaster sits recessed: a soft shadow line along the timber
+			ao *= mix(1.0, 0.72, (1.0 - smoothstep(0.0, 0.05, t_d)) * (1.0 - timber));
+		}
+		if (pattern == 9) {
+			// tsuchikabe clay plaster with chopped straw and coarse sand
+			vec2 cc = q / 0.055;
+			vec2 sid = floor(cc);
+			vec2 sf = fract(cc) - 0.5;
+			float ang = hash21(sid) * 3.14159;
+			vec2 dv = vec2(cos(ang), sin(ang));
+			float along = dot(sf, dv);
+			float across = dot(sf, vec2(-dv.y, dv.x));
+			float straw = step(0.5, hash21(sid + 3.7)) * (1.0 - smoothstep(0.025, 0.05, abs(across))) * (1.0 - smoothstep(0.32, 0.46, abs(along)));
+			base = mix(albedo_b, albedo, clamp(0.55 + 0.3 * (d - 0.5), 0.0, 1.0)) * (0.9 + 0.2 * sand);
+			base = mix(base, base * 1.35 + vec3(0.06, 0.05, 0.02), straw * 0.75);
+			onrm = normalize(onrm + vec3(sand - 0.5, 0.0, sand - 0.5) * 0.18);
+		}
+		if (pattern == 11) {
+			// namako-kabe: dark square tiles on the diagonal, raised white lime joints
+			vec2 r = vec2(q.x + q.y, q.x - q.y) * 0.70711 / 0.21;
+			vec2 f = fract(r);
+			vec2 tid = floor(r);
+			float jd = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+			float joint = 1.0 - smoothstep(0.07, 0.1, jd);
+			vec3 tile = vec3(0.06, 0.065, 0.075) * (0.75 + 0.5 * hash21(tid));
+			base = mix(tile, vec3(0.88, 0.87, 0.83) * (0.94 + 0.08 * sand), joint);
+			rough = mix(0.32, 0.85, joint);
+			ao *= mix(0.75, 1.0, smoothstep(0.1, 0.16, jd) + joint);
+			porosity = mix(0.2, 1.0, joint);
+		}
+		if (pattern == 12) {
+			// glazed mosaic tile cladding (Showa-era shop fronts)
+			vec2 cc = q / 0.065;
+			vec2 f = fract(cc);
+			vec2 tid = floor(cc);
+			float g = 1.0 - smoothstep(0.0, 0.08, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
+			base = mix(albedo_b, albedo, hash21(tid)) * (0.88 + 0.24 * hash21(tid + 5.0));
+			base = mix(base, vec3(0.5, 0.49, 0.46), g);
+			rough = mix(0.3, 0.92, g);
+			ao *= 1.0 - g * 0.35;
+			onrm = normalize(onrm + haxis * (hash21(tid + 2.0) - 0.5) * 0.08);
+			porosity = 0.25;
+		}
+		if (pattern == 13) {
+			// sprayed mortar ('lithin'): dimpled texture with fine aggregate
+			float dim = texture(micro_tex, q * 5.0).r;
+			base = mix(albedo_b, albedo, 0.5 + 0.4 * (d - 0.5)) * (0.86 + 0.28 * dim);
+			onrm = normalize(onrm + vec3(dim - 0.5, 0.0, dim - 0.5) * 0.35);
+			ao *= 0.85 + 0.15 * dim;
+		}
 	}
 
 	// aggregate grain (concrete / stone)
@@ -416,7 +510,7 @@ void fragment() {
 	wet = max(wet * (1.0 - s_thin), rim * 0.95);
 	base *= mix(1.0, 0.45, wet);
 	base *= mix(1.0, 0.7, under);
-	rough = mix(rough, 0.17, wet * 0.9);
+	rough = mix(rough, vertical_face ? 0.32 : 0.2, wet * 0.85);
 
 	vec3 snow_col = vec3(0.88, 0.91, 0.97) * (0.9 + 0.1 * sn_hi);
 	vec3 slush_col = mix(base, vec3(0.6, 0.64, 0.7), 0.55);

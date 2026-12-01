@@ -232,6 +232,35 @@ Air-conditioner units now hang on brackets under the sills instead of beside the
 * **Asphalt:** tyre-polished wheel paths, oil drips, manhole covers and kerbside slot grates.
 * **Noise maps:** the detail and micro-normal maps are back at 1024².
 
+### The izakaya and its corner
+* Neighbouring houses are snapped flush against the izakaya's side walls, and lots everywhere share party walls.
+* Narrow slivers that remain are closed with flush plaster infill walls instead of fences.
+* The wedge between the road-aligned houses and the alley-aligned izakaya is now a wooden lean-to storehouse annex. It has charred *yakisugi* boards, a storehouse door and a barred window, and the vending machines stand in front of it on the sidewalk.
+* **Interior:**
+  * a stone *doma* entrance and matte floorboards;
+  * hinoki wainscot, clay plaster, exposed posts and a head rail;
+  * a full kitchen line: range, stock pot, noodle boiler, wok, sink, rice cooker, exhaust hood, tiled backsplash, and shelves of bowls and bottles;
+  * a counter with a kick plate, condiment trays, cups and chopstick boxes, plus hanging menu tags;
+  * a raised tatami room with low tables, cushions, a hanging scroll and ikebana;
+  * a kamidana shrine shelf, a maneki-neko, stacked sake barrels, a calendar and paper lanterns.
+
+### Wall finishes
+New procedural wall finishes, assigned per building:
+* *shikkui* lime plaster with trowel sweeps;
+* *tsuchikabe* clay with straw fibres;
+* *shinkabe* half-timbering;
+* a *namako* tile-and-ridge base course;
+* charred *yakisugi* boards;
+* glazed mosaic tile;
+* sprayed mortar.
+
+Interiors use hinoki panelling and *juraku* clay plaster.
+
+### Trees
+* Limbs grow from inside their parent with a flared collar, and a knuckle closes every fork.
+* Blossom cards sit on their own spurs and twigs, so nothing floats.
+* Seven levels of branching, buried root buttresses, and bark with Somei Yoshino lenticels.
+
 ### People
 The flat 2D silhouettes in the shop windows and train windows are gone. Without real character assets, procedurally generated people wouldn't look realistic, so the scene is unpeopled. The train windows show grab rails and hanging strap handles instead.
 

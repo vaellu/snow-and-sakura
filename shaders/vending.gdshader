@@ -43,7 +43,7 @@ void fragment() {
 		col = mix(col, btn * 1.5, button);
 		emis = col * 0.85;
 		alb = col * 0.06;
-		rough = 0.05;
+		rough = 0.18;
 	}
 	// control panel
 	if (uv.y > 0.42 && uv.y < 0.95 && uv.x > 0.62 && uv.x < 0.92) {
