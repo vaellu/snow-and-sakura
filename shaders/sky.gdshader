@@ -56,15 +56,21 @@ void sky() {
 		// stars
 		vec2 sp = d.xz / (h + 0.6) * 260.0;
 		float st = step(0.9975, hash(floor(sp))) * smoothstep(0.25, 0.7, h) * (1.0 - c);
-		col += vec3(0.8, 0.85, 1.0) * st * 0.6;
+		// stars and moon are drawn only in the visible sky, not in the
+		// radiance cubemap: otherwise glossy glass reflects them as glowing balls
+		if (!AT_CUBEMAP_PASS) {
+			col += vec3(0.8, 0.85, 1.0) * st * 0.6;
+		}
 		// crescent moon
 		vec3 md = normalize(moon_dir);
 		float mdot = dot(d, md);
 		float disc = smoothstep(0.99985, 0.99992, mdot);
 		vec3 off = normalize(md + vec3(0.012, 0.004, -0.004));
 		float shadow = smoothstep(0.99985, 0.99992, dot(d, off));
-		col += vec3(1.0, 0.95, 0.85) * disc * (1.0 - shadow) * 6.0;
-		col += vec3(0.5, 0.55, 0.75) * pow(max(mdot, 0.0), 900.0) * 0.25;
+		if (!AT_CUBEMAP_PASS) {
+			col += vec3(1.0, 0.95, 0.85) * disc * (1.0 - shadow) * 6.0;
+			col += vec3(0.5, 0.55, 0.75) * pow(max(mdot, 0.0), 900.0) * 0.25;
+		}
 	} else {
 		col = mix(horizon * 0.6, ground_color, smoothstep(0.0, -0.15, h));
 	}

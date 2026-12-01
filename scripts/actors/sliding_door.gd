@@ -35,7 +35,8 @@ func setup(door_panel: AnimatableBody3D, area: Area3D) -> void:
 	gen.buffer_length = 0.2
 	_sfx.stream = gen
 	_sfx.unit_size = 3.0
-	_sfx.volume_db = -8.0
+	_sfx.volume_db = -14.0
+	_sfx.bus = "Footsteps"
 	_sfx.position = _rest.origin + Vector3(0, 1.0, 0)
 	add_child(_sfx)
 
@@ -83,7 +84,7 @@ func _process(_delta: float) -> void:
 		return
 	var buf := PackedVector2Array()
 	buf.resize(n)
-	var a := Synth.lp_coef(500.0)
+	var a := Synth.lp_coef(260.0)
 	var amp := clampf(_rumble, 0.0, 1.0)
 	for i in n:
 		# wooden runner rumble: low filtered noise with rattling grains

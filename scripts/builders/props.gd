@@ -107,7 +107,7 @@ static func lantern(parent: Node3D, pos: Vector3, paper: Color, with_light := tr
 		l.omni_attenuation = 1.3
 		l.light_volumetric_fog_energy = 0.35
 		l.light_size = 0.0
-		l.light_specular = 0.4
+		l.light_specular = 0.12
 		l.position = Vector3(0, -0.05, 0)
 		n.add_child(l)
 	return n

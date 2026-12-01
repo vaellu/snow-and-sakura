@@ -2,7 +2,7 @@
 // vertex colour: rgb = interior light colour * intensity, a = window type
 //   a < 0.15 : dark glass (reflective, sky/SSR)
 //   a < 0.45 : lit shoji / paper screen with kumiko lattice
-//   a < 0.75 : shop glass with a fake interior (shelves, people silhouettes)
+//   a < 0.75 : shop glass with an interior-mapped room (shelves, aisles, floor, ceiling)
 //   else     : curtained apartment window
 // UV = metres across the pane, UV2 = pane size (metres).
 shader_type spatial;
@@ -98,22 +98,12 @@ void fragment() {
 			base = light * (0.22 + 0.06 * hash21(floor(vec2(h.x, -h.z) / 0.6))) * (1.0 - grout * 0.5);
 		}
 		base *= mix(1.0, 0.6, depthf);
-		// silhouettes of a couple of customers
-		float person = 0.0;
-		for (int i = 0; i < 2; i++) {
-			float px = hash21(vec2(float(i) * 7.1, floor(sz.x * 3.0))) * sz.x;
-			float dx = abs(uv.x - px);
-			float body = step(dx, 0.2) * step(uv.y, 1.45) * step(0.0, uv.y);
-			float head = step(length(vec2(dx, uv.y - 1.6)), 0.12);
-			person = max(person, max(body, head) * step(0.4, hash21(vec2(float(i), sz.y * 9.0))));
-		}
-		base *= 1.0 - person * 0.75;
 		// mullions
 		frame = max(frame, step(abs(fract(uv.x / 1.8) - 0.5), 0.012) * step(1.8, sz.x));
 		frame = max(frame, step(abs(uv.y - 2.2), 0.02));
 		emis = base * 0.7;
 		alb = vec3(0.02);
-		rough = 0.04;
+		rough = 0.12;     // slightly hazed glass: reflections of lamps stay soft
 	} else {
 		// curtained window: soft fabric folds, warm glow
 		float folds = 0.75 + 0.25 * sin(uv.x * 22.0 + d * 3.0);
@@ -130,5 +120,7 @@ void fragment() {
 	EMISSION = emis * emission_scale * (1.0 - frame) * (1.0 - sill_snow);
 	ROUGHNESS = mix(rough, 0.6, max(frame, sill_snow));
 	METALLIC = metal;
-	SPECULAR = 0.6;
+	// lit shop glass reflects only faintly against its bright interior (keeps
+	// the sky's afterglow from blooming into a ball on the pane)
+	SPECULAR = (type >= 0.45 && type < 0.75) ? 0.18 : 0.5;
 }

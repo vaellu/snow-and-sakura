@@ -1,7 +1,7 @@
 // Stainless-steel commuter EMU car body (original livery: sky-blue band with a
 // thin sakura-pink pinstripe). Object space: x along the car (-L/2..L/2),
 // y up from the body floor (0..2.95), z across (+-1.45).
-// Lit passenger windows with seat-backs and standing silhouettes, doors,
+// Lit passenger windows with seat-backs, grab rails and hanging straps, doors,
 // corrugated lower panels, snow collecting on the roof.
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
@@ -80,11 +80,12 @@ void fragment() {
 			vec3 inside = interior_light * (0.55 + 0.45 * smoothstep(0.6, 1.0, h));
 			float seatback = step(h, 0.28) * (0.6 + 0.4 * step(0.5, fract(p.x * 1.1)));
 			inside *= 1.0 - seatback * 0.45;
-			float cell = floor(p.x * 1.6 + seed * 13.0);
-			float person = step(0.62, hash21(vec2(cell, seed + sign(p.z))));
-			float shape = step(abs(fract(p.x * 1.6) - 0.5), 0.28) * step(h, 0.85);
-			float head = step(length(vec2(fract(p.x * 1.6) - 0.5, (h - 0.92) * 1.5)), 0.14);
-			inside *= 1.0 - max(shape, head) * person * 0.8;
+			// overhead grab rail with hanging strap handles (tsurikawa)
+			float rail = step(abs(h - 0.86), 0.012);
+			float sx = fract(p.x * 2.2 + seed);
+			float strap = step(abs(sx - 0.5), 0.015) * step(0.7, h) * step(h, 0.86);
+			float ring = step(abs(length(vec2((sx - 0.5) * 0.45, h - 0.68)) - 0.03), 0.008);
+			inside *= 1.0 - max(rail, max(strap, ring)) * 0.55;
 			// window pillars / frame
 			float frame = step(abs(fract(p.x / 1.55) - 0.5), 0.02) * pwin;
 			inside *= 1.0 - frame;

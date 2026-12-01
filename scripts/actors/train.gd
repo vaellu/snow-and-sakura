@@ -265,8 +265,9 @@ func _setup_audio() -> void:
 	gen.mix_rate = Synth.RATE
 	gen.buffer_length = 0.2
 	_ap.stream = gen
-	_ap.unit_size = 14.0
-	_ap.max_db = 4.0
+	_ap.unit_size = 10.0
+	_ap.max_db = -3.0
+	_ap.bus = "Train"
 	_ap.max_distance = 450.0
 	_ap.attenuation_filter_cutoff_hz = 20500.0
 	_ap.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED   # we do our own
@@ -325,8 +326,8 @@ func _fill(delta: float) -> void:
 	var dop := _doppler
 	var sp := clampf(speed / 15.0, 0.0, 1.5) * _gain
 	var a_rum := Synth.lp_coef(140.0 * dop)
-	var a_hi := Synth.lp_coef(2600.0 * dop)
-	var a_lo := Synth.lp_coef(700.0 * dop)
+	var a_hi := Synth.lp_coef(1300.0 * dop)
+	var a_lo := Synth.lp_coef(450.0 * dop)
 	var fm := (180.0 + speed * 26.0) * dop
 	var fh1 := 311.0 * dop
 	var fh2 := 392.0 * dop
@@ -339,7 +340,7 @@ func _fill(delta: float) -> void:
 		var roar := (_lp_hi - _lp_lo)
 		_ph_m = fmod(_ph_m + fm * inv, 1.0)
 		var motor := sin(TAU * _ph_m) * 0.5 + sin(TAU * _ph_m * 2.0) * 0.3 + sin(TAU * _ph_m * 3.0) * 0.15
-		var s := _lp_rumble * 2.2 * sp + roar * 0.55 * sp + motor * 0.05 * sp
+		var s := _lp_rumble * 1.6 * sp + roar * 0.3 * sp + motor * 0.03 * sp
 		# rail joint clacks: sharp transient + low thump
 		var c := 0
 		while c < _clacks.size():
@@ -347,7 +348,8 @@ func _fill(delta: float) -> void:
 			var age: int = cl[0]
 			var t := float(age) * inv
 			var amp: float = cl[1]
-			s += (noise * exp(-t / 0.006) * 0.9 + sin(TAU * 85.0 * dop * t) * exp(-t / 0.05) * 0.8) * amp
+			# rounded clack: low-passed transient + low thump (no white-noise spike)
+			s += (_lp_hi * exp(-t / 0.008) * 1.2 + sin(TAU * 85.0 * dop * t) * exp(-t / 0.05) * 0.5) * amp
 			cl[0] = age + 1
 			if t > 0.25:
 				_clacks.remove_at(c)
@@ -357,8 +359,8 @@ func _fill(delta: float) -> void:
 			_ph_h1 = fmod(_ph_h1 + fh1 * inv, 1.0)
 			_ph_h2 = fmod(_ph_h2 + fh2 * inv, 1.0)
 			var env := clampf(_horn_left / 0.1, 0.0, 1.0) * clampf((1.1 - _horn_left) / 0.04, 0.0, 1.0)
-			var horn := tanh(3.0 * sin(TAU * _ph_h1)) + tanh(3.0 * sin(TAU * _ph_h2))
-			s += horn * 0.16 * env
+			var horn := tanh(1.6 * sin(TAU * _ph_h1)) + tanh(1.6 * sin(TAU * _ph_h2))
+			s += horn * 0.07 * env
 			_horn_left -= inv
 		s = clampf(s, -1.0, 1.0)
 		buf[i] = Vector2(s, s)

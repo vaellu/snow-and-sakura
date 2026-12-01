@@ -109,6 +109,7 @@ func _setup_audio() -> void:
 	_fs_player = AudioStreamPlayer.new()
 	_fs_player.stream = gen
 	_fs_player.volume_db = -6.0
+	_fs_player.bus = "Footsteps"
 	add_child(_fs_player)
 	_fs_player.play()
 	_fs_playback = _fs_player.get_stream_playback()

@@ -3,6 +3,7 @@
 extends Node3D
 
 const L := preload("res://scripts/proc/layout.gd")
+const Occ := preload("res://scripts/proc/occupancy.gd")
 const Mats := preload("res://scripts/proc/materials.gd")
 const Atmosphere := preload("res://scripts/builders/atmosphere.gd")
 const Terrain := preload("res://scripts/builders/terrain.gd")
@@ -42,10 +43,12 @@ static func has_flag(flag: String) -> bool:
 
 func _ready() -> void:
 	verify_mode = has_flag("--verify")
+	(load("res://scripts/audio/mixer.gd") as GDScript).call("setup")
 	# the game starts muted; M toggles sound (or launch with --sound)
 	AudioServer.set_bus_mute(0, not has_flag("--sound"))
 	var t0 := Time.get_ticks_msec()
 	_timed("atmosphere", func() -> void: atmosphere = Atmosphere.build(self))
+	Occ.clear()
 	_timed("terrain", func() -> void: Terrain.build(self))
 	_timed("boundary", func() -> void: Boundary.new().build_boundary(self))
 	_timed("railway", func() -> void: Railway.build(self))
@@ -54,13 +57,18 @@ func _ready() -> void:
 		crossing.set_script(CrossingScript)
 		add_child(crossing))
 	_timed("izakaya", func() -> void: izakaya = Izakaya.build(self))
+	# fixed street furniture first, so building-front props can avoid it
+	var streets: RefCounted = StreetsBuilder.new()
+	_timed("streets", func() -> void: streets.call("build_streets", self))
 	_timed("town", func() -> void:
 		var reserved: Array[PackedVector2Array] = [Izakaya.footprint()]
 		town = TownBuilder.new().build_town(self, reserved))
-	_timed("streets", func() -> void: StreetsBuilder.new().build_streets(self, town))
+	_timed("lanterns", func() -> void: streets.call("add_entrance_lanterns", town))
 	_timed("sakura", func() -> void:
 		sakura = SakuraBuilder.new()
 		sakura.call("build_trees", self))
+	# snow banks last: they flow around every registered object
+	_timed("snowbanks", func() -> void: Terrain.build_snowbanks(get_node("Terrain")))
 	_timed("weather", func() -> void:
 		var canopy: Array[Vector3] = sakura.get("canopy_points") if sakura else ([] as Array[Vector3])
 		var steam: Array[Vector3] = izakaya.get("steam_points", [] as Array[Vector3])
@@ -79,6 +87,12 @@ func _ready() -> void:
 		sakura.call("bake_blossoms", self)
 	_settle_petals()
 	print("[SnowSakura] world built in %d ms %s" % [Time.get_ticks_msec() - t0, str(build_ms)])
+	if has_flag("--audio-report"):
+		var am := Node.new()
+		am.set_script(load("res://scripts/qa/audio_meter.gd"))
+		am.name = "AudioMeter"
+		add_child(am)
+		am.call("start", self, player)
 	if verify_mode:
 		var v := Node.new()
 		v.set_script(VerifyScript)
@@ -127,6 +141,13 @@ func _apply_debug_flags() -> void:
 	if has_flag("--no-taa"): get_viewport().use_taa = false
 	if has_flag("--no-dof"): (atmosphere["attributes"] as CameraAttributesPractical).dof_blur_far_enabled = false
 	if has_flag("--no-fog"): env.fog_enabled = false
+	if has_flag("--no-window-emission"):
+		(load("res://scripts/builders/props.gd") as GDScript).call("window_material").set_shader_parameter("emission_scale", 0.0)
+	if has_flag("--no-glow-objects"):
+		for n in find_children("*", "GeometryInstance3D", true, false):
+			var gi := n as GeometryInstance3D
+			if gi.material_override is StandardMaterial3D and (gi.material_override as StandardMaterial3D).emission_enabled:
+				gi.visible = false
 	if has_flag("--no-shadows"):
 		for n in find_children("*", "Light3D", true, false):
 			(n as Light3D).shadow_enabled = false
@@ -204,7 +225,9 @@ func verify_walk_test_result() -> bool:
 	for st in r["timeouts"]:
 		print("[Verify]   timeout: ", st)
 	print("[Verify] facade gap rays: %d cast, %d open %s" % [gaps["rays"], gaps["open"], str(gaps["first"])])
-	return (r["stalls"] as Array).is_empty() and (r["timeouts"] as Array).is_empty() and bool(r["entered_izakaya"]) and int(gaps["open"]) == 0
+	var clip: Dictionary = r["clip"]
+	print("[Verify] clip audit: %d footprints, %d overlapping pairs %s; %d props physics-tested, %d intersecting %s" % [clip["footprints"], clip["pair_overlaps"], str(clip["pairs"]), clip["phys_tested"], clip["phys_hits"], str(clip["hits"])])
+	return (r["stalls"] as Array).is_empty() and (r["timeouts"] as Array).is_empty() and bool(r["entered_izakaya"]) and int(gaps["open"]) == 0 and int(clip["pair_overlaps"]) == 0 and int(clip["phys_hits"]) == 0
 
 func _ambience() -> void:
 	ambience = Node.new()

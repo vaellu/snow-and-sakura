@@ -4,6 +4,7 @@ extends RefCounted
 const MB := preload("res://scripts/proc/mesh_builder.gd")
 const Mats := preload("res://scripts/proc/materials.gd")
 const L := preload("res://scripts/proc/layout.gd")
+const Occ := preload("res://scripts/proc/occupancy.gd")
 
 static var _noise: FastNoiseLite
 
@@ -48,7 +49,7 @@ static func build(root: Node3D) -> void:
 	_sidewalks(terrain)
 	_alleys(terrain)
 	_embankments(terrain)
-	_snowbanks(terrain)
+	# snow banks are built later (build_snowbanks) so they can avoid furniture
 	# the map edge is the boundary wall (boundary.gd)
 
 # --------------------------------------------------------------------------
@@ -176,6 +177,12 @@ static func _alleys(parent: Node3D) -> void:
 	add_trimesh(body, alley_mesh, rx)
 
 ## Plowed, slushy snow banks along the kerbs and sidewalk edges.
+static func build_snowbanks(parent: Node3D) -> void:
+	_snowbanks(parent)
+
+static func _bank_clear(x: float, z: float, hw: float) -> bool:
+	return Occ.is_free(Vector3(x, 0, z), hw, 0.0, 1.0, 0.12)
+
 static func _snowbanks(parent: Node3D) -> void:
 	var mb := MB.new()
 	var clean := MB.new()
@@ -183,27 +190,37 @@ static func _snowbanks(parent: Node3D) -> void:
 	rng.seed = 1234
 	for side: float in [-1.0, 1.0]:
 		var sg: float = side
-		var z := -61.5
-		while z < 61.5:
-			var seg_len := rng.randf_range(4.0, 11.0)
-			var z_end := minf(z + seg_len, 61.5)
-			# keep the crossing deck, its approach and alley mouths clear
-			var ok := true
-			for zz in [z, (z + z_end) * 0.5, z_end]:
-				var s := absf(L.rail_s(Vector3(3.8 * sg, 0, zz)))
-				if s < 13.0 or absf(s - L.ALLEY_Z) < 3.2:
-					ok = false
-			if ok:
-				_bank(mb, Vector3(3.72 * sg, 0, 0), z, z_end, 0.55, rng.randf_range(0.22, 0.42), sg, rng.randi())
-				_bank(clean, Vector3((L.STREET_EDGE - 0.35) * sg, 0, 0), z, z_end, 0.7, rng.randf_range(0.25, 0.5), sg, rng.randi())
-			z = z_end + rng.randf_range(0.8, 3.5)
+		for lane in [[3.72 * sg, 0.55, mb, Vector2(0.22, 0.42)], [(L.STREET_EDGE - 0.35) * sg, 0.7, clean, Vector2(0.25, 0.5)]]:
+			var bx: float = lane[0]
+			var width: float = lane[1]
+			var target: MB = lane[2]
+			var hr: Vector2 = lane[3]
+			# walk the kerb line; a bank runs only where nothing stands
+			var z := -61.5
+			var run_start := INF
+			while z <= 61.6:
+				var s := absf(L.rail_s(Vector3(bx, 0, z)))
+				var ok := s >= 13.0 and absf(s - L.ALLEY_Z) >= 3.2 and _bank_clear(bx, z, width * 0.5) and z < 61.5
+				if ok and run_start == INF:
+					run_start = z
+				if not ok and run_start != INF:
+					var a := run_start
+					while z - a > 1.4:
+						var b := minf(a + rng.randf_range(4.0, 10.0), z - 0.2)
+						if b - a > 1.2:
+							_bank(target, Vector3(bx, 0, 0), a, b, width, rng.randf_range(hr.x, hr.y), sg, rng.randi())
+						a = b + rng.randf_range(0.6, 2.5)
+					run_start = INF
+				z += 0.25
 	var a := mb.to_instance(parent, Mats.surface("snow_dirty"), "RoadSnowBanks")
 	var b := clean.to_instance(parent, Mats.surface("snow", {"snow_threshold": 0.1}), "SidewalkSnowBanks")
 	var body := static_body(parent, "SnowBankDetail", "snow")
 	body.collision_layer = 2
 	body.collision_mask = 0
-	add_trimesh(body, a.mesh)
-	add_trimesh(body, b.mesh)
+	if a:
+		add_trimesh(body, a.mesh)
+	if b:
+		add_trimesh(body, b.mesh)
 
 static func _bank(mb: MB, base: Vector3, z0: float, z1: float, width: float, height: float, sg: float, seed: int) -> void:
 	var n := FastNoiseLite.new()

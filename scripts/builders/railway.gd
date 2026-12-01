@@ -6,6 +6,7 @@ extends RefCounted
 const MB := preload("res://scripts/proc/mesh_builder.gd")
 const Mats := preload("res://scripts/proc/materials.gd")
 const L := preload("res://scripts/proc/layout.gd")
+const Occ := preload("res://scripts/proc/occupancy.gd")
 const Terrain := preload("res://scripts/builders/terrain.gd")
 const RAIL_SHADER := preload("res://shaders/rail.gdshader")
 
@@ -157,6 +158,7 @@ static func _catenary(rail: Node3D) -> void:
 		x += MAST_SPACING
 	for mx in xs:
 		for side: float in [-1.0, 1.0]:
+			Occ.add(L.rail_to_world(mx, mast_z * side), 0.4, 0.0, beam_h + 0.3, "mast")
 			# H-section steel mast
 			steel.box(Transform3D(Basis(), Vector3(mx, beam_h * 0.5, mast_z * side)), Vector3(0.22, beam_h + 0.2, 0.16))
 			steel.box(Transform3D(Basis(), Vector3(mx, 0.2, mast_z * side)), Vector3(0.6, 0.4, 0.6))

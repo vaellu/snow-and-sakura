@@ -6,6 +6,7 @@ extends RefCounted
 const MB := preload("res://scripts/proc/mesh_builder.gd")
 const Mats := preload("res://scripts/proc/materials.gd")
 const L := preload("res://scripts/proc/layout.gd")
+const Occ := preload("res://scripts/proc/occupancy.gd")
 const Terrain := preload("res://scripts/builders/terrain.gd")
 const Props := preload("res://scripts/builders/props.gd")
 const STRIPES := preload("res://shaders/stripes.gdshader")
@@ -26,21 +27,24 @@ var rng := RandomNumberGenerator.new()
 var pole_body: StaticBody3D
 var lamp_count := 0
 
-func build_streets(root_node: Node3D, town: Node3D) -> Node3D:
+func build_streets(root_node: Node3D) -> Node3D:
 	root = root_node
 	rng.seed = 4321
 	node = Node3D.new()
 	node.name = "Streets"
 	root.add_child(node)
 	pole_body = Terrain.static_body(node, "PoleBodies", "asphalt")
+	# fixed items first; poles then slide along their line to stay clear
+	_vending()
+	_signs()
 	_road_lines()
 	_alley_lines()
 	_hanami_lanterns()
-	_entrance_lanterns(town)
-	_vending()
-	_signs()
 	_commit()
 	return node
+
+func add_entrance_lanterns(town: Node3D) -> void:
+	_entrance_lanterns(town)
 
 # --------------------------------------------------------------------------
 func _pole(base: Vector3, line_dir: Vector3, street_dir: Vector3, transformer := false,
@@ -109,6 +113,7 @@ func _streetlight(base: Vector3, street_dir: Vector3, h: float) -> void:
 	sl.spot_angle = 58.0
 	sl.spot_angle_attenuation = 0.9
 	sl.light_size = 0.0
+	sl.light_specular = 0.15   # no hot specular "orb" in shop glass / puddles
 	sl.shadow_enabled = lamp_count % 2 == 0
 	sl.shadow_bias = 0.05
 	sl.position = end + Vector3(0, -0.12, 0) + street_dir * 0.2
@@ -143,7 +148,11 @@ func _road_lines() -> void:
 			if absf(s) < 8.5 or absf(absf(s) - L.ALLEY_Z) < 3.0:
 				z += 3.0
 				continue
+			if not Occ.is_free(p, 0.3, 0.0, 10.0, 0.1):
+				z += 0.7
+				continue
 			p.y = L.road_surface(p.x, z) + L.CURB_H * L.curb_factor(p.x, z)
+			Occ.add(p, 0.26, 0.0, POLE_H, "pole")
 			var d := _pole(p, Vector3(0, 0, 1), Vector3(-sx, 0, 0), line.size() % 3 == 1, 6.8)
 			line.append(d)
 			z += rng.randf_range(24.0, 30.0)
@@ -174,6 +183,10 @@ func _alley_lines() -> void:
 				if absf(wp.x) < L.STREET_EDGE + 1.5 or (zs < 0.0 and xr > 3.0 and xr < 15.0):
 					xr += dir * 2.0
 					continue
+				if not Occ.is_free(wp, 0.3, 0.0, 10.0, 0.1):
+					xr += dir * 0.7
+					continue
+				Occ.add(wp, 0.26, 0.0, POLE_H, "pole")
 				var line_dir := rx.basis.x
 				var street_dir := rx.basis.z * -zs
 				var d := _pole(wp + Vector3(0, 0.035, 0), line_dir, street_dir, line.size() % 3 == 2, 4.6)
@@ -206,6 +219,7 @@ func _hanami_lanterns() -> void:
 			while px <= b + 0.01:
 				var base := rx * Vector3(px, 0, zr)
 				posts.box(Transform3D(rx.basis, base + Vector3(0, 1.6, 0)), Vector3(0.1, 3.2, 0.1), Color(0.35, 0.25, 0.18))
+				Occ.add(base, 0.08, 0.0, 3.2, "lantern_post")
 				post_pts.append(base + Vector3(0, 3.05, 0))
 				px += 6.0
 			for i in post_pts.size() - 1:
@@ -225,7 +239,7 @@ func _hanami_lanterns() -> void:
 						l.omni_range = 5.0
 						l.omni_attenuation = 1.4
 						l.light_volumetric_fog_energy = 0.3
-						l.light_specular = 0.3
+						l.light_specular = 0.08
 						l.position = p
 						node.add_child(l)
 					light_i += 1
@@ -252,6 +266,9 @@ func _entrance_lanterns(town: Node3D) -> void:
 	var i := 0
 	for sp: Dictionary in spots:
 		var xf: Transform3D = sp["xf"]
+		if not Occ.is_free(xf.origin, 0.25, xf.origin.y - 0.4, xf.origin.y + 0.4):
+			continue
+		Occ.add(xf.origin, 0.25, xf.origin.y - 0.4, xf.origin.y + 0.4, "lantern")
 		var red := i % 3 != 2
 		var col := Color(0.95, 0.16, 0.08) if red else Color(1.0, 0.92, 0.8)
 		var ln := Props.lantern(node, xf.origin, col, i % 2 == 0, str(sp["text"]), 1.0, 0.8)
@@ -274,6 +291,9 @@ func _vending() -> void:
 	var bins := MB.new()
 	for i in spots.size():
 		Props.vending_machine(node, spots[i], i + (2 if i > 1 else 0), float(i))
+		# two circles approximate the 1.0 x 0.74 m cabinet
+		for ox: float in [-0.25, 0.25]:
+			Occ.add(spots[i] * Vector3(ox, 0, -0.37), 0.4, 0.0, 1.9, "vending")
 		if i % 2 == 1:
 			Props.recycle_bin(bins, spots[i] * Transform3D(Basis(), Vector3(0.75, 0, 0)))
 	bins.to_instance(node, Mats.surface("vertex_paint", {"snow_threshold": 0.7}), "RecycleBins")
@@ -292,7 +312,7 @@ func _commit() -> void:
 	guards.to_instance(node, gm, "PoleGuards")
 	var wmi := wires.to_instance(node, Mats.surface("metal_dark", {"albedo": Color(0.05, 0.05, 0.055), "snow_threshold": 0.55, "metallic": 0.2}), "PowerLines", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	wmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	lamps.to_instance(node, Mats.std_emissive("streetlamp_lens", Color(1.0, 0.85, 0.65), 12.0), "LampLenses", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	lamps.to_instance(node, Mats.std_emissive("streetlamp_lens", Color(1.0, 0.85, 0.65), 3.0), "LampLenses", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	var bolt := MB.new()
 	bolt.cylinder(Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3.ZERO), 0.012, 0.012, 0.2, 5)
 	var mm := MultiMesh.new()
@@ -317,6 +337,7 @@ func _signs() -> void:
 		var x := sx * (L.ROAD_HALF + 0.45)
 		var y0 := Terrain.sidewalk_collision_height(x, z)
 		var base := Vector3(x, y0, z)
+		Occ.add(base, 0.3, 0.0, 2.7, "sign")
 		hardware.cylinder(Transform3D(Basis(), base), 0.035, 0.035, 2.7, 8)
 		var face := Vector3(0, 0, signf(z))    # face oncoming traffic
 		var b := Basis.looking_at(-face, Vector3.UP)

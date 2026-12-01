@@ -123,6 +123,9 @@ static func build(root: Node3D) -> Dictionary:
 	sun.light_color = Color(1.0, 0.66, 0.52)
 	sun.light_energy = 0.75
 	sun.light_indirect_energy = 1.0
+	# the sun is already below the horizon (no visible disc): keep its glint
+	# off glass and puddles so it never shows up as a mysterious glowing ball
+	sun.light_specular = 0.0
 	sun.light_volumetric_fog_energy = 0.6
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.03

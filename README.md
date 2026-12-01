@@ -104,7 +104,11 @@ scenes/main.tscn              a single Node3D running scripts/world.gd
 scripts/
   world.gd                    build orchestration, player/HUD spawn, verify hooks, debug flags
   verify.gd                   --verify QC harness (screenshots + render stats + navigation QC)
-  qa/traversal_test.gd        kerb/crossing/alley/izakaya walk with stall detection + facade gap rays
+  qa/traversal_test.gd        kerb/crossing/alley/izakaya walk with stall detection, facade gap
+                              rays and the clip audit (registry overlaps + physics overlap queries)
+  qa/audio_meter.gd           --audio-report: silent loudness/brightness measurement of the mix
+  audio/mixer.gd              bus layout: per-source high-cuts, reverb, master compressor/limiter
+  proc/occupancy.gd           footprint registry that keeps objects from clipping into each other
   proc/
     mesh_builder.gd           SurfaceTool wrapper: box, cylinder, lathe, tube, extrude, grid, panel
                               (auto-winding from normals, NaN-safe normals, metre UVs, UV2)
@@ -198,6 +202,39 @@ Each surface also gets layered noise detail:
   * Snow banks collide on physics layer 2 only. Fallen petals and particles land on them, but the player can't snag on them.
   * The player also has a step-up solver for anything left: it probes ahead and searches lifts from 0.06 m up to 0.35 m.
 
+### Clipping prevention
+`scripts/proc/occupancy.gd` is a shared footprint registry. Each of these claims a vertical cylinder when it's placed:
+* poles, catenary masts, crossing posts and gate machines;
+* signs, vending machines and lantern posts;
+* tree trunks and downpipes;
+* meters, pots, bonsai shelves, straw wraps, bicycles and gap clutter;
+* the izakaya's crates, menu board and entrance.
+
+Objects placed later avoid what's already claimed:
+* **Poles** slide along their line.
+* **Trunks** slide along the trackside walk.
+* **Props** search for a free spot that isn't in a doorway or a corner pocket.
+* **Wall fittings** skip any position with an obstruction in front.
+* **Gap clutter** is sized to the gap it fills.
+* **Snow banks** are built last and flow around everything.
+* **Sakura limbs** are pruned away from poles, lamp arms, masts and the alley power lines.
+
+Air-conditioner units now hang on brackets under the sills instead of beside the windows.
+
+### Texture detail
+* **Close-up grain:** a fine micro layer fades in within about 8 m of the camera, so nothing shimmers at distance.
+* **Wood:** knots and nail heads on the boards.
+* **Concrete:** formwork panel seams and tie holes.
+* **Plaster and concrete walls:** hairline cracks and rain staining.
+* **Metal:** rust blooms and streaks.
+* **Stone, kawara and pavers:** moss and lichen in the joints.
+* **Sidewalks:** cast-iron utility lids.
+* **Asphalt:** tyre-polished wheel paths, oil drips, manhole covers and kerbside slot grates.
+* **Noise maps:** the detail and micro-normal maps are back at 1024².
+
+### People
+The flat 2D silhouettes in the shop windows and train windows are gone. Without real character assets, procedurally generated people wouldn't look realistic, so the scene is unpeopled. The train windows show grab rails and hanging strap handles instead.
+
 ### Depth
 * **Parallax offset mapping.** Kawara ribs, stone pavers, sidewalk slabs, the wall's stone blocks, board grooves, straw and ballast are shifted along the view ray by their procedural height, and their grooves self-shadow.
 * **Interior mapping.** Shop windows trace the view ray into a virtual room 3.2 m deep. You see back shelving, side aisles, a tiled floor and fluorescent ceiling tubes, and they move with true parallax.
@@ -224,6 +261,10 @@ Fixtures never show up as glowing orbs:
 * The vending machines light the pavement with a flush, forward-facing spot. It has no fog halo, no area size and no specular highlight.
 * Shop, shoji, train-interior and hanami lights have little or no volumetric-fog contribution.
 * No point light uses an area size.
+* The street, lantern and hanami lights have low specular, so they don't glint as hot spots in the shop glass or puddles.
+* The twilight sun has **no specular** contribution. Its 2° disc reflected in glossy glass and vending-machine fronts as a crisp glowing ellipse; at blue hour there is no visible sun to justify it.
+* The moon and stars appear only in the visible sky, not in the sky-reflection map, so they can't reflect as glowing balls either.
+* Lit shop glass is slightly hazed (roughness 0.12) and only faintly reflective.
 
 ### Lighting standards
 `scripts/proc/lighting.gd` sets one palette for the whole map:
@@ -235,6 +276,30 @@ Fixtures never show up as glowing orbs:
 ### Audio (all synthesized with `AudioStreamGenerator`)
 The master bus starts muted. `M` toggles it, a small indicator in the top-right
 corner shows the state, and `--sound` starts with sound on.
+
+The mix is deliberately soft (`scripts/audio/mixer.gd`):
+* **Master:** a gentle 7 kHz high-cut, a 3:1 compressor and a limiter at −6 dBFS.
+* **Per-source buses:** Ambience, Interior, Footsteps, Train and Bell each have a high-cut filter (1.4–3.5 kHz), and the outdoor buses have a subtle reverb.
+
+The sources themselves were rebuilt:
+* **Wind:** filtered brown noise instead of white noise.
+* **Izakaya:** the murmur is a muffled 320 Hz low-passed rumble instead of hissy band-passed noise.
+* **Vending machines:** a pure low hum with no noise.
+* **Bell:** a rounder tone with fewer high partials.
+* **Train:** rounded clacks, a darker roar and a softer horn.
+* **Footsteps:** lower-cut grains.
+
+`--headless --audio-report` measures the master bus silently, using the dummy audio driver:
+
+| Situation | Before (RMS / peak / brightness, dB) | After |
+|---|---|---|
+| Street, idle | −30.1 / −17.3 / −11.9 | −37.9 / −25.6 / −48.4 |
+| Sidewalk, walking | −25.3 / −9.6 / −6.8 | −38.5 / −25.0 / −27.9 |
+| Crossing, train passing | −20.5 / −5.5 / −11.1 | −28.2 / −11.8 / −20.0 |
+| Izakaya, inside | −15.6 / **−1.1** / −7.4 | −37.5 / −27.2 / −39.7 |
+| Beside vending machines | −19.7 / −5.9 / −8.1 | −37.4 / −27.6 / −40.5 |
+
+*Brightness* is the RMS of the first difference relative to RMS. It's a proxy for hiss and high-frequency content: lower is softer.
 
 * **Footsteps** match the surface under the player, found by raycasting for collider metadata: snow crunch, gravel, wet asphalt or stone, and wooden floorboards.
 * **The crossing bell** is built from struck inharmonic partials alternating between two pitches.
@@ -252,6 +317,7 @@ corner shows the state, and `--sound` starts with sound on.
 4. runs the **navigation QC** (PASS/FAIL):
    * **Traversal.** The real player controller walks 3 routes, about 225 m in total. The routes go road → kerb → sidewalk, over the crossing deck and rails, along a zebra crossing into the alley, along both alleys, and over the izakaya threshold to the counter. A stall is any run of 10+ frames with under 35 % of the expected progress. Any stall or timed-out leg fails the test.
    * **Facade gaps.** About 1,600 rays are cast from the walkable street into every building row. Any ray that passes the facade line unobstructed is reported as an open gap.
+   * **Clip audit.** Every registered footprint is checked against every other (235 footprints, 0 overlapping pairs). Every free-standing prop is also physics-queried against buildings, fences, poles, machines and walls (167 props, 0 intersecting).
 5. exits cleanly.
 
 Extra QC flags:

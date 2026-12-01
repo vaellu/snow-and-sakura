@@ -44,6 +44,14 @@ uniform float emission_energy = 0.0;
 uniform float vertex_color_amount : hint_range(0.0, 1.0) = 1.0;
 // parallax offset depth (metres) for tiles, ribs, pavers, board grooves
 uniform float parallax_depth = 0.0;
+// extra surface detail switches (0 = off)
+uniform float knots = 0.0;          // wood knots + nail heads on boards
+uniform float formwork = 0.0;       // cast-concrete panel seams and tie holes
+uniform float wall_cracks = 0.0;    // hairline cracks + rain staining on walls
+uniform float rust = 0.0;           // rust blooms and streaks on metal
+uniform float moss = 0.0;           // moss / lichen in joints and troughs
+uniform float covers = 0.0;         // cast-iron utility lids in the sidewalk
+uniform float closeup = 0.3;        // extra fine grain within ~8 m of the camera
 
 varying vec3 v_wpos;
 varying vec3 v_wnrm;
@@ -161,6 +169,15 @@ void fragment() {
 	float hcoord = abs(n.x) > abs(n.z) ? op.z : op.x;
 	vec3 haxis = abs(n.x) > abs(n.z) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
 	bool vertical_face = abs(n.y) < 0.5;
+	float metal_v = metallic;
+	// close-up micro detail, faded out with distance (no far-field shimmer)
+	float vdist = length(VERTEX);
+	float near_f = closeup * (1.0 - smoothstep(4.5, 8.5, vdist));
+	if (near_f > 0.001) {
+		onrm = tri_normal(micro_normal_tex, op * micro_scale * 3.3 + 0.17, onrm, w, near_f * 0.8);
+		float cmi = tri_sample(micro_tex, op * micro_scale * 3.1 + 0.4, w);
+		base *= 1.0 + (cmi - 0.5) * 0.22 * near_f;
+	}
 
 	if (pattern == 1) {
 		// vertical boards with directional grain (normal follows the grain)
@@ -290,6 +307,76 @@ void fragment() {
 	}
 
 	ao *= mix(0.72, 1.0, par_h);
+	// ---------------- extra surface detail ----------------
+	if (knots > 0.0 && pattern == 1 && vertical_face) {
+		float bid = floor(hcoord / pattern_size);
+		float cell_y = floor(op.y / 0.9);
+		float hk = hash21(vec2(bid, cell_y) + 0.31);
+		if (hk > 1.0 - knots) {
+			vec2 kc = vec2((bid + 0.3 + 0.4 * hash11(hk * 7.0)) * pattern_size, (cell_y + 0.2 + 0.6 * fract(hk * 13.0)) * 0.9);
+			vec2 dq = vec2(hcoord - kc.x, (op.y - kc.y) * 0.45);
+			float kr = length(dq) / (pattern_size * 0.2);
+			float knot = 1.0 - smoothstep(0.55, 1.0, kr);
+			float ring = smoothstep(0.85, 1.0, kr) * (1.0 - smoothstep(1.0, 1.7, kr));
+			base *= 1.0 - knot * 0.55 - ring * 0.25;
+			onrm = normalize(onrm - haxis * dq.x * knot * 4.0);
+		}
+		// nail heads on the hidden battens
+		vec2 nq = vec2((fract(hcoord / pattern_size) - 0.5) * pattern_size, (fract(op.y / 0.9 + 0.5) - 0.5) * 0.9);
+		float nail = 1.0 - smoothstep(0.009, 0.015, length(nq));
+		base = mix(base, vec3(0.07, 0.06, 0.06), nail * 0.85);
+		metal_v = mix(metal_v, 0.6, nail);
+	}
+	if (formwork > 0.0 && vertical_face) {
+		vec2 fc = vec2(hcoord / 0.9, op.y / 0.6);
+		vec2 ff = fract(fc);
+		float seam = 1.0 - smoothstep(0.0, 0.014, min(min(ff.x, 1.0 - ff.x) * 0.9, min(ff.y, 1.0 - ff.y) * 0.6));
+		vec2 hq = (fract(fc) - vec2(0.5, 0.5)) * vec2(0.9, 0.6);
+		float hole = 1.0 - smoothstep(0.011, 0.017, length(hq));
+		base *= (1.0 - seam * 0.22 * formwork - hole * 0.6 * formwork) * (0.95 + 0.1 * hash21(floor(fc)));
+		ao *= 1.0 - hole * 0.5 * formwork;
+	}
+	if (wall_cracks > 0.0 && vertical_face) {
+		vec2 wq = vec2(hcoord, op.y);
+		float cv2 = texture(crack_tex, wq * 0.16 + 0.37).r;
+		float cm2 = smoothstep(0.55, 0.7, texture(detail_tex, wq * 0.05 + 0.2).r);
+		float wc = (1.0 - smoothstep(0.0, 0.03, cv2)) * cm2 * wall_cracks;
+		base *= 1.0 - wc * 0.55;
+		ao *= 1.0 - wc * 0.3;
+		float stain = smoothstep(0.55, 0.85, texture(detail_tex, vec2(hcoord * 1.3, op.y * 0.08) + 0.6).r);
+		base *= 1.0 - stain * 0.18 * wall_cracks;
+	}
+	if (rust > 0.0) {
+		float rn = texture(detail_tex, op.xz * 0.9 + op.y * 0.7).r;
+		float drip = vertical_face ? texture(detail_tex, vec2(hcoord * 2.0, op.y * 0.15)).r * 0.25 : 0.0;
+		float rs = smoothstep(0.6, 0.76, rn + drip) * rust;
+		base = mix(base, vec3(0.3, 0.14, 0.06) * (0.7 + 0.6 * rn), rs);
+		rough = mix(rough, 0.85, rs);
+		metal_v *= 1.0 - rs;
+	}
+	if (moss > 0.0) {
+		float mn = texture(micro_tex, op.xz * 0.8 + op.y * 0.5).r;
+		float mm = clamp((1.0 - ao) * 1.6, 0.0, 1.0) * smoothstep(0.42, 0.62, mn) * moss;
+		base = mix(base, vec3(0.11, 0.16, 0.07) * (0.8 + 0.4 * mn), clamp(mm, 0.0, 0.8));
+	}
+	if (covers > 0.0 && !vertical_face) {
+		// cast-iron utility lids along the sidewalks
+		float ax = abs(v_wpos.x);
+		float zc = mod(v_wpos.z + 3.0, 12.0) - 6.0;
+		vec2 lq = vec2(ax - 5.75, zc);
+		float bx = max(abs(lq.x), abs(lq.y));
+		if (bx < 0.3) {
+			float rim = step(0.26, bx);
+			float grid = step(0.5, fract((lq.x + lq.y) * 14.0)) * step(0.5, fract((lq.x - lq.y) * 14.0));
+			base = mix(vec3(0.07, 0.07, 0.075), vec3(0.15, 0.15, 0.16), grid) * (0.8 + 0.3 * d);
+			base = mix(base, vec3(0.2, 0.2, 0.21), rim * 0.6);
+			rough = mix(0.5, 0.35, grid);
+			metal_v = 0.75;
+			onrm = normalize(onrm + vec3(0.0, 0.0, 0.0));
+			snow_bias -= 0.25;
+		}
+	}
+
 	// grime / water streaks
 	float streak = texture(detail_tex, vec2(hcoord * 0.6, op.y * 0.04)).r;
 	base *= mix(1.0, 0.65 + 0.35 * streak, grime * float(vertical_face));
@@ -350,7 +437,7 @@ void fragment() {
 
 	ALBEDO = col;
 	ROUGHNESS = clamp(r, 0.02, 1.0);
-	METALLIC = metallic * (1.0 - s_thin);
+	METALLIC = metal_v * (1.0 - s_thin);
 	SPECULAR = 0.5;
 	AO = mix(ao, 1.0, s_full * 0.7);
 	AO_LIGHT_AFFECT = 0.35;

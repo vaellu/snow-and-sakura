@@ -8,6 +8,7 @@ extends RefCounted
 const MB := preload("res://scripts/proc/mesh_builder.gd")
 const Mats := preload("res://scripts/proc/materials.gd")
 const L := preload("res://scripts/proc/layout.gd")
+const Occ := preload("res://scripts/proc/occupancy.gd")
 const BLOSSOM := preload("res://shaders/blossom.gdshader")
 const PETAL := preload("res://shaders/petal.gdshader")
 
@@ -79,6 +80,12 @@ func build_trees(root: Node3D) -> Node3D:
 		var xr: float = sp[0] + rng.randf_range(-1.5, 1.5)
 		var zs: float = sp[1]
 		var base := Vector3(xr, 0.0, zs * rng.randf_range(7.6, 8.0))
+		# slide the trunk along the walk until it is clear of posts and masts
+		var tries := 0
+		while not Occ.is_free(rx * base, 0.45, 0.0, 4.0, 0.15) and tries < 20:
+			base.x += 0.35 * (1.0 if tries % 2 == 0 else -1.0) * (tries + 1)
+			tries += 1
+		Occ.add(rx * base, 0.42, 0.0, 3.2, "trunk")
 		_tree(node, rx, base, Vector3(0, 0, -zs))
 	print("[Sakura] %d trees, %d blossom cards" % [tree_count, _total_cards])
 	return node
@@ -156,6 +163,16 @@ func _ground_y(p: Vector3) -> float:
 
 func _pruned(frame: Transform3D, p: Vector3) -> bool:
 	var s := absf(p.z)
+	# keep limbs clear of poles, masts, lamp arms and the alley power lines
+	var w := frame * p
+	for it in Occ.items:
+		var tag: String = it["tag"]
+		if tag == "pole" or tag == "mast" or tag == "lantern_post":
+			var clear := 1.6 if tag == "pole" else (0.9 if tag == "mast" else 0.4)
+			if Vector2(w.x, w.z).distance_to(it["p"]) < clear and w.y < float(it["y1"]) + 0.6:
+				return true
+	if s > 12.3 and p.y > 4.6:
+		return true      # power lines run above the alley edge
 	if s < 4.3 and p.y < 7.0:
 		return true      # train + catenary envelope
 	if s > L.ROW_NEAR - 0.3 and p.y < 6.5:

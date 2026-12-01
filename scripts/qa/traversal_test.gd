@@ -11,6 +11,7 @@ extends Node
 
 const L := preload("res://scripts/proc/layout.gd")
 const Izakaya := preload("res://scripts/builders/izakaya.gd")
+const Occ := preload("res://scripts/proc/occupancy.gd")
 
 const STALL_RATIO := 0.35
 const STALL_FRAMES := 10
@@ -132,12 +133,13 @@ func _finish() -> void:
 		"timeouts": _timeouts,
 		"kerb_steps": int(player.get("steps_taken")),
 		"facade_gaps": _facade_gap_test(),
+		"clip": _clip_audit(),
 	}
 	report["entered_izakaya"] = _inside_ok
 	done = true
 
 func _in_building_zone(w: Vector3) -> bool:
-	return absf(w.x) > L.STREET_EDGE + 0.05 and absf(L.rail_s(w)) > L.ALLEY_Z + L.ALLEY_HALF + 0.35 and maxf(absf(w.x), absf(w.z)) < L.MAP_WALL - 0.8
+	return absf(w.x) > L.STREET_EDGE + 0.05 and absf(L.rail_s(w)) > L.ROW_NEAR - 0.02 and maxf(absf(w.x), absf(w.z)) < L.MAP_WALL - 0.8
 
 func _facade_gap_test() -> Dictionary:
 	var town := world.get("town") as Node3D
@@ -165,3 +167,50 @@ func _facade_gap_test() -> Dictionary:
 						gaps.append(q.from)
 			u += 0.5
 	return {"rays": rays, "open": gaps.size(), "first": gaps.slice(0, 5)}
+
+## Clip audit: (1) no two registered footprints may interpenetrate (except
+## parts of the same assembly); (2) every free-standing prop is tested with a
+## physics overlap query against buildings, fences, poles, machines and walls.
+const PHYS_TAGS := ["pot", "bonsai", "straw", "bike", "gap_clutter", "beer_crates", "menu_board", "trunk", "downpipe", "meter", "lantern_post"]
+
+func _clip_audit() -> Dictionary:
+	var pairs: Array = []
+	for o in Occ.overlaps():
+		var ta: String = o[0]
+		var tb: String = o[1]
+		if ta == tb and (ta == "bike" or ta == "bonsai" or ta == "vending"):
+			continue      # circles of one assembly
+		if (ta == "crossing_post" and tb == "gate_machine") or (tb == "crossing_post" and ta == "gate_machine"):
+			continue      # the gate machine is bolted to its post
+		pairs.append(o)
+	var space := world.get_world_3d().direct_space_state
+	var hits: Array = []
+	var tested := 0
+	var ray := PhysicsRayQueryParameters3D.new()
+	ray.collision_mask = 1
+	for it in Occ.items:
+		if not (str(it["tag"]) in PHYS_TAGS):
+			continue
+		var p2: Vector2 = it["p"]
+		ray.from = Vector3(p2.x, 3.5, p2.y)
+		ray.to = Vector3(p2.x, -1.0, p2.y)
+		ray.exclude = []
+		var g := space.intersect_ray(ray)
+		var gy: float = (g["position"] as Vector3).y if not g.is_empty() else 0.0
+		var h := maxf(float(it["y1"]) - float(it["y0"]) - 0.2, 0.2)
+		var cyl := CylinderShape3D.new()
+		cyl.radius = float(it["r"]) * 0.8
+		cyl.height = h
+		var q := PhysicsShapeQueryParameters3D.new()
+		q.shape = cyl
+		q.collision_mask = 1
+		q.transform = Transform3D(Basis(), Vector3(p2.x, gy + 0.12 + h * 0.5, p2.y))
+		tested += 1
+		for r in space.intersect_shape(q, 4):
+			var c: Node = r["collider"]
+			if c and c.has_meta("surface") and str(c.get_meta("surface")) in ["asphalt", "stone", "gravel", "wood"] and c.name in ["RoadBody", "SidewalkBody", "AlleyBody", "BallastBody", "EmbankmentBody"]:
+				continue
+			if c and c.name == "GroundBody":
+				continue
+			hits.append([it["tag"], p2, c.name if c else "?"])
+	return {"footprints": Occ.items.size(), "pair_overlaps": pairs.size(), "pairs": pairs.slice(0, 6), "phys_tested": tested, "phys_hits": hits.size(), "hits": hits.slice(0, 8)}

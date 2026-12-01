@@ -11,15 +11,15 @@ static func lp_coef(cutoff: float, rate := RATE) -> float:
 static func footstep(surface: String, rng: RandomNumberGenerator) -> PackedFloat32Array:
 	match surface:
 		"snow":
-			return _crunch(rng, 0.30, 3.0, 2600.0, 0.55, 1.5)
+			return _crunch(rng, 0.30, 2.0, 1300.0, 0.32, 2.5)
 		"gravel":
-			return _crunch(rng, 0.26, 5.0, 1700.0, 0.75, 4.0)
+			return _crunch(rng, 0.26, 3.0, 1000.0, 0.4, 5.0)
 		"wood":
 			return _wood(rng)
 		"stone":
-			return _hard(rng, 0.35, 0.25)
+			return _hard(rng, 0.22, 0.15)
 		_:
-			return _hard(rng, 0.55, 0.9)   # wet asphalt
+			return _hard(rng, 0.28, 0.35)  # wet asphalt
 
 static func _env_ad(t: float, attack: float, decay: float) -> float:
 	if t < attack:
@@ -63,9 +63,9 @@ static func _hard(rng: RandomNumberGenerator, amp: float, splash: float) -> Pack
 	var lp := 0.0
 	var lp_s := 0.0
 	var lp_s2 := 0.0
-	var a := lp_coef(4200.0)
-	var as1 := lp_coef(3200.0)
-	var as2 := lp_coef(900.0)
+	var a := lp_coef(1800.0)
+	var as1 := lp_coef(1600.0)
+	var as2 := lp_coef(500.0)
 	var toe := rng.randf_range(0.07, 0.1)
 	var f0 := rng.randf_range(160.0, 220.0)
 	for i in n:
@@ -89,8 +89,8 @@ static func _wood(rng: RandomNumberGenerator) -> PackedFloat32Array:
 	var f0 := rng.randf_range(95.0, 125.0)
 	var f1 := f0 * rng.randf_range(2.2, 2.6)
 	var lp := 0.0
-	var a := lp_coef(2500.0)
-	var creak := rng.randf() < 0.3
+	var a := lp_coef(1200.0)
+	var creak := rng.randf() < 0.2
 	var cf := rng.randf_range(600.0, 900.0)
 	var phase := 0.0
 	for i in n:
@@ -105,5 +105,5 @@ static func _wood(rng: RandomNumberGenerator) -> PackedFloat32Array:
 		if creak and t > 0.05:
 			var ct := t - 0.05
 			s += sin(TAU * cf * ct + 3.0 * sin(TAU * 31.0 * ct)) * exp(-ct / 0.08) * 0.08 * (1.0 + sin(TAU * 140.0 * ct))
-		out[i] = s * 0.45
+		out[i] = s * 0.32
 	return out

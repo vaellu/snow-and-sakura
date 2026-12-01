@@ -6,6 +6,7 @@ extends Node3D
 const MB := preload("res://scripts/proc/mesh_builder.gd")
 const Mats := preload("res://scripts/proc/materials.gd")
 const L := preload("res://scripts/proc/layout.gd")
+const Occ := preload("res://scripts/proc/occupancy.gd")
 const Synth := preload("res://scripts/audio/synth.gd")
 const STRIPES := preload("res://shaders/stripes.gdshader")
 
@@ -69,6 +70,8 @@ func _stripe_mat(axis: Vector3, skew: Vector3, width: float) -> ShaderMaterial:
 	return m
 
 func _build_unit(base: Vector3, sx: float, ss: float, pole_mat: ShaderMaterial, arm_mat: ShaderMaterial) -> void:
+	Occ.add(base, 0.22, 0.0, 3.7, "crossing_post")
+	Occ.add(base + Vector3(sx * 0.15, 0, -ss * 0.45), 0.3, 0.0, 1.3, "gate_machine")
 	var unit := Node3D.new()
 	unit.name = "CrossingPost"
 	unit.position = base
@@ -182,9 +185,10 @@ func _build_unit(base: Vector3, sx: float, ss: float, pole_mat: ShaderMaterial, 
 		gen.buffer_length = 0.2
 		ap.stream = gen
 		ap.position = Vector3(0, 3.4, 0)
-		ap.unit_size = 9.0
-		ap.max_db = 0.0
-		ap.volume_db = -4.0
+		ap.unit_size = 5.0
+		ap.max_db = -6.0
+		ap.volume_db = -8.0
+		ap.bus = "Bell"
 		ap.attenuation_filter_cutoff_hz = 9000.0
 		ap.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED
 		unit.add_child(ap)
@@ -245,12 +249,12 @@ func _bell_sample() -> float:
 		_bell_strike += 1
 	var f0 := 760.0 if _bell_strike % 2 == 0 else 715.0
 	var t := _bell_t
-	var s := sin(TAU * f0 * t) * exp(-t / 0.22)
-	s += 0.55 * sin(TAU * f0 * 2.02 * t) * exp(-t / 0.13)
-	s += 0.35 * sin(TAU * f0 * 2.98 * t) * exp(-t / 0.08)
-	s += 0.2 * sin(TAU * f0 * 4.16 * t) * exp(-t / 0.05)
-	s *= minf(t / 0.002, 1.0)
-	return s * 0.32
+	# rounder bell: fundamental + a soft octave, gentle upper partial, 4 ms attack
+	var s := sin(TAU * f0 * t) * exp(-t / 0.2)
+	s += 0.32 * sin(TAU * f0 * 2.02 * t) * exp(-t / 0.1)
+	s += 0.08 * sin(TAU * f0 * 2.98 * t) * exp(-t / 0.05)
+	s *= minf(t / 0.004, 1.0)
+	return s * 0.2
 
 func _fill_audio() -> void:
 	if _playbacks.is_empty():

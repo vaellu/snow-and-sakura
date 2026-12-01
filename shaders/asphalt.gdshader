@@ -147,9 +147,43 @@ void fragment() {
 	col = mix(col, vec3(0.92, 0.62, 0.68), petals);
 	rough = mix(rough, 0.45, petals);
 
+	// tyre-polished wheel paths: a touch darker and smoother
+	col *= 1.0 - rut * 0.08 * (1.0 - deck);
+	rough = mix(rough, rough * 0.82, clamp(rut, 0.0, 1.0) * (1.0 - puddle));
+	// oil drips down the lane centres
+	float oil = smoothstep(0.7, 0.78, texture(detail_tex, xz * vec2(0.9, 0.35) + 13.0).r) * lane_mid * (1.0 - deck);
+	col = mix(col, col * 0.55, oil * 0.6);
+	rough = mix(rough, 0.25, oil * 0.5);
+	float metal = 0.0;
+	// manhole covers in the lane centres and slot grates at the kerbs
+	for (int k = 0; k < 4; k++) {
+		vec2 mc = vec2((k % 2 == 0) ? -2.0 : 2.0, (k < 2) ? 21.0 : -38.0 + float(k) * 3.0);
+		float md = length(xz - mc);
+		if (md < 0.33) {
+			float ang = atan(xz.y - mc.y, xz.x - mc.x);
+			float ring = step(0.29, md);
+			float pat = step(0.5, fract(md * 18.0)) * 0.5 + step(0.5, fract(ang * 6.0 / 3.14159)) * 0.5;
+			col = mix(vec3(0.06, 0.06, 0.065), vec3(0.13, 0.13, 0.14), pat * (1.0 - ring)) * (0.8 + 0.4 * d_mid);
+			col = mix(col, vec3(0.03), ring * 0.7);
+			rough = mix(0.45, 0.6, ring);
+			metal = 0.7 * (1.0 - ring);
+			wn = normalize(vec3(0.0, 1.0, 0.0) + vec3(cos(ang), 0.0, sin(ang)) * (pat - 0.5) * 0.08);
+			puddle = 0.0;
+		}
+	}
+	float gz = mod(z + 4.0, 15.0) - 7.5;
+	vec2 gq = vec2(ax - (road_half - 0.28), gz);
+	if (abs(gq.x) < 0.2 && abs(gq.y) < 0.4 && deck < 0.5) {
+		float slot = step(0.5, fract(gq.y * 12.0)) * step(abs(gq.x), 0.15);
+		col = mix(vec3(0.09, 0.09, 0.1), vec3(0.01), slot);
+		rough = 0.5;
+		metal = 0.6 * (1.0 - slot);
+		wn = vec3(0.0, 1.0, 0.0);
+	}
+
 	ALBEDO = col;
 	ROUGHNESS = rough;
-	METALLIC = 0.0;
+	METALLIC = metal;
 	SPECULAR = mix(0.5, 0.6, puddle);
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 }
