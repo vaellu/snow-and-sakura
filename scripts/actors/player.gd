@@ -254,10 +254,16 @@ func _footstep(speed: float) -> void:
 	var bank: Array = _fs_bank.get(surface, _fs_bank["asphalt"])
 	var s: PackedFloat32Array = bank[_rng.randi() % bank.size()]
 	var gain := 0.6 + 0.5 * clampf(speed / SPRINT_SPEED, 0.0, 1.0)
-	_fs_queue = PackedFloat32Array()
-	_fs_queue.resize(s.size())
+	# overlap-add onto whatever is still ringing from the previous step:
+	# truncating it mid-wave was an audible click on every fast step
+	var rest := maxi(_fs_queue.size() - _fs_pos, 0)
+	var q := PackedFloat32Array()
+	q.resize(maxi(rest, s.size()))
+	for i in rest:
+		q[i] = _fs_queue[_fs_pos + i]
 	for i in s.size():
-		_fs_queue[i] = s[i] * gain
+		q[i] += s[i] * gain
+	_fs_queue = q
 	_fs_pos = 0
 
 func _process(_delta: float) -> void:

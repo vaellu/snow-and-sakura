@@ -93,6 +93,11 @@ func build_trees(root: Node3D) -> Node3D:
 	return node
 
 var _total_cards := 0
+# first ring of the trunk tube (depth 0), so the root flare can be welded to it
+var _trunk_p0 := Vector3.ZERO
+var _trunk_t0 := Vector3.UP
+var _trunk_r0 := 0.3
+const TRUNK_SEGS := 24
 
 func _tree(parent: Node3D, frame: Transform3D, base: Vector3, lean_dir: Vector3, scale := 1.0) -> void:
 	bark = MB.new()
@@ -101,22 +106,18 @@ func _tree(parent: Node3D, frame: Transform3D, base: Vector3, lean_dir: Vector3,
 	var lean := deg_to_rad(rng.randf_range(12.0, 22.0))
 	var dir := (Vector3.UP * cos(lean) + lean_dir.normalized() * sin(lean)).normalized()
 	crown_center = base + dir * 3.2 * scale + Vector3(0, 2.2 * scale, 0)
-	_grow(frame, base + Vector3(0, -0.2, 0), dir, 3.1 * scale, 0.3 * scale, 0)
-	# root flare
-	for i in 7:
-		var a := TAU * i / 7.0 + rng.randf() * 0.4
-		var rd := Vector3(cos(a), 0, sin(a))
-		var reach := rng.randf_range(0.38, 0.6)
-		var pts := PackedVector3Array([base + Vector3(0, 0.32, 0) + rd * 0.08, base + rd * 0.24 + Vector3(0, 0.07, 0), base + rd * reach * 0.75 + Vector3(0, -0.05, 0), base + rd * reach + Vector3(0, -0.18, 0)])
-		bark.tube(pts, PackedFloat32Array([0.15 * scale, 0.1 * scale, 0.06 * scale, 0.03]), 10, Color.WHITE, false)
-	# a soft snow mound buries the root flares around the trunk
+	# the trunk tube starts at knee height; below it a lofted, buttressed root
+	# flare is welded onto its first ring so trunk and roots are one surface
+	_grow(frame, base + dir * 0.72 * scale, dir, 2.35 * scale, 0.3 * scale, 0)
+	_root_flare(base, scale)
+	# a soft snow mound around the foot; the buttresses rise out of it
 	var mound := MB.new()
 	var mp := PackedVector2Array()
 	for k in 13:
-		var r := 1.15 * scale * float(k) / 12.0
-		mp.append(Vector2(r, 0.24 * scale * pow(1.0 - pow(float(k) / 12.0, 2.0), 1.2) - 0.03))
+		var r := 1.1 * scale * float(k) / 12.0
+		mp.append(Vector2(r, 0.09 * scale * pow(1.0 - pow(float(k) / 12.0, 2.0), 1.2) - 0.03))
 	mp.reverse()
-	mp.append(Vector2(0.0, 0.17 * scale))
+	mp.append(Vector2(0.0, 0.06 * scale))
 	mp.reverse()
 	mound.lathe(Transform3D(Basis(), base), mp, 22)
 	var t := Node3D.new()
@@ -157,6 +158,91 @@ func _tree(parent: Node3D, frame: Transform3D, base: Vector3, lean_dir: Vector3,
 		var b := Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, -PI * 0.5 + rng.randf_range(-0.25, 0.25))
 		ground_petals.append(Transform3D(b.scaled(Vector3.ONE * rng.randf_range(0.022, 0.032)), p + Vector3(0, 0.012, 0)))
 	tree_count += 1
+
+## Root flare: a loft from a lobed footprint below the snow up to the trunk's
+## first ring. The top ring reproduces MeshBuilder.tube()'s ring exactly (same
+## centre, frame, radius, segment count and radial normals), so the bark runs
+## from the roots into the stem without a seam. Buttress lobes swell towards
+## the ground and continue as surface roots that dive under the snow.
+func _root_flare(base: Vector3, scale: float) -> void:
+	var t0 := _trunk_t0
+	var ref := Vector3.UP if absf(t0.y) < 0.9 else Vector3.RIGHT
+	var nrm := t0.cross(ref).normalized()
+	var bin := t0.cross(nrm).normalized()
+	var top := _trunk_p0
+	var r_top := _trunk_r0
+	var foot := Vector3(top.x, base.y - 0.08, top.z).lerp(base + Vector3(0, -0.08, 0), 0.6)
+	var n_lobes := rng.randi_range(4, 6)
+	var phase := rng.randf() * TAU
+	var lobes: Array = []
+	for i in n_lobes:
+		lobes.append([phase + TAU * i / n_lobes + rng.randf_range(-0.35, 0.35), rng.randf_range(0.55, 1.0)])
+	var K := 10
+	var segs := TRUNK_SEGS
+	var grid: Array = []      # grid[k][s] = position
+	var centres: Array = []
+	for k in K + 1:
+		var t := pow(float(k) / K, 1.35)
+		var c := foot.lerp(top, t)
+		# the ring tilts from horizontal at the foot to the trunk's own frame
+		var tilt := smoothstep(0.0, 1.0, t)
+		var swell := pow(1.0 - t, 2.3)
+		var ring: Array = []
+		for sI in segs + 1:
+			var a := TAU * float(sI) / segs
+			var d3 := nrm * cos(a) + bin * sin(a)
+			var hz := Vector3(d3.x, 0.0, d3.z).normalized()
+			var dd := hz.lerp(d3, tilt).normalized()
+			var az := atan2(hz.z, hz.x)
+			# buttresses: broad near the trunk, narrowing into root ridges that
+			# run out along the ground before they sink under the snow
+			var width := lerpf(0.34, 0.62, smoothstep(0.0, 0.6, t))
+			var lobe := 0.0
+			for lb in lobes:
+				var da := wrapf(az - float(lb[0]), -PI, PI)
+				lobe += float(lb[1]) * exp(-pow(da / width, 2.0))
+			var root_run := pow(1.0 - t, 4.0) * 2.6 * lobe
+			var r := r_top * (1.0 + swell * (0.4 + 1.2 * lobe) + root_run)
+			var p := c + dd * r
+			# the outer root ridges hug the ground instead of floating
+			p.y -= root_run * 0.025 * scale
+			ring.append(p)
+		grid.append(ring)
+		centres.append(c)
+	# smooth normals from the grid; the top ring keeps the tube's radial ones
+	var normals: Array = []
+	for k in K + 1:
+		var nr: Array = []
+		for sI in segs + 1:
+			var a := TAU * float(sI) / segs
+			if k == K:
+				nr.append(nrm * cos(a) + bin * sin(a))
+				continue
+			var sp := (sI + 1) % segs
+			var sm := (sI - 1 + segs) % segs
+			var du: Vector3 = grid[k][sp] - grid[k][sm]
+			var dv: Vector3 = grid[mini(k + 1, K)][sI] - grid[maxi(k - 1, 0)][sI]
+			var n := dv.cross(du).normalized()
+			if n.dot((grid[k][sI] as Vector3) - (centres[k] as Vector3)) < 0.0:
+				n = -n
+			nr.append(n)
+		normals.append(nr)
+	# UVs match tube(): x around, y in metres along the bark (top ring = 0)
+	var vlen: Array = []
+	for k in K + 1:
+		vlen.append(0.0)
+	for k in range(K - 1, -1, -1):
+		vlen[k] = float(vlen[k + 1]) - ((centres[k + 1] as Vector3).distance_to(centres[k]))
+	for k in K:
+		for sI in segs:
+			var a: Vector3 = grid[k][sI]; var b: Vector3 = grid[k][sI + 1]
+			var c: Vector3 = grid[k + 1][sI + 1]; var d: Vector3 = grid[k + 1][sI]
+			var na: Vector3 = normals[k][sI]; var nb: Vector3 = normals[k][sI + 1]
+			var nc: Vector3 = normals[k + 1][sI + 1]; var nd: Vector3 = normals[k + 1][sI]
+			var ua := Vector2(float(sI) / segs, vlen[k]); var ub := Vector2(float(sI + 1) / segs, vlen[k])
+			var uc := Vector2(float(sI + 1) / segs, vlen[k + 1]); var ud := Vector2(float(sI) / segs, vlen[k + 1])
+			bark.tri_n(a, b, c, na, nb, nc, ua, ub, uc, Color.WHITE)
+			bark.tri_n(a, c, d, na, nc, nd, ua, uc, ud, Color.WHITE)
 
 ## Approximate surface height for scattering fallen petals.
 func _ground_y(p: Vector3) -> float:
@@ -222,7 +308,11 @@ func _grow(frame: Transform3D, p: Vector3, dir: Vector3, length: float, radius: 
 		rads.append(lerpf(radius, end_r, t))
 	if _pruned(frame, cur) and depth > 0:
 		return
-	var segs := 12 if depth == 0 else (10 if depth == 1 else (8 if depth == 2 else (6 if depth < 5 else 4)))
+	var segs := TRUNK_SEGS if depth == 0 else (10 if depth == 1 else (8 if depth == 2 else (6 if depth < 5 else 4)))
+	if depth == 0:
+		_trunk_p0 = pts[0]
+		_trunk_t0 = (pts[1] - pts[0]).normalized()
+		_trunk_r0 = rads[0]
 	bark.tube(pts, rads, segs, Color.WHITE, depth >= MAX_DEPTH - 1)
 	# knuckle at the fork: closes the open end ring where children diverge
 	if depth < MAX_DEPTH and end_r >= 0.02:

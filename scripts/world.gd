@@ -43,6 +43,7 @@ static func has_flag(flag: String) -> bool:
 
 func _ready() -> void:
 	verify_mode = has_flag("--verify")
+	(load("res://scripts/proc/mesh_builder.gd") as GDScript).set("audit_enabled", verify_mode or has_flag("--zfight"))
 	(load("res://scripts/audio/mixer.gd") as GDScript).call("setup")
 	# the game starts muted; M toggles sound (or launch with --sound)
 	AudioServer.set_bus_mute(0, not has_flag("--sound"))
@@ -91,6 +92,28 @@ func _ready() -> void:
 		sakura.call("bake_blossoms", self)
 	_settle_petals()
 	print("[SnowSakura] world built in %d ms %s" % [Time.get_ticks_msec() - t0, str(build_ms)])
+	if has_flag("--zfight"):
+		var zf: Array = (load("res://scripts/proc/mesh_builder.gd") as GDScript).call("zfight_audit")
+		var counts := {}
+		for z in zf:
+			var k := "%s | %s" % [z[0], z[1]]
+			counts[k] = int(counts.get(k, 0)) + 1
+		print("[ZFight] %d coplanar overlapping face pairs (%d faces checked)" % [zf.size(), (load("res://scripts/proc/mesh_builder.gd") as GDScript).get("audit_checked")])
+		if has_flag("--zfight-dump"):
+			for z in zf:
+				print("[ZF]	%s	%s	%s	%s	%s" % [z[0], z[1], z[2], z[3], str(z.slice(4))])
+		var keys := counts.keys()
+		keys.sort_custom(func(a, b) -> bool: return counts[a] > counts[b])
+		for k in keys.slice(0, 25):
+			print("[ZFight]   %4d  %s" % [counts[k], k])
+		var seen := {}
+		for z in zf:
+			var k2 := "%s | %s" % [z[0], z[1]]
+			if int(seen.get(k2, 0)) >= 3:
+				continue
+			seen[k2] = int(seen.get(k2, 0)) + 1
+			print("[ZFight]   e.g. ", z)
+		get_tree().quit(0)
 	if has_flag("--audio-report"):
 		var am := Node.new()
 		am.set_script(load("res://scripts/qa/audio_meter.gd"))
@@ -201,6 +224,7 @@ func verify_shot_overrides(_shots: Array) -> Array:
 		var tb: Vector3 = bases[3]
 		var away := Vector3(tb.x, 0, tb.z).normalized() * -1.0 if Vector3(tb.x, 0, tb.z).length() > 0.1 else Vector3(1, 0, 0)
 		shots.append({"name": "14_tree_trunk", "pos": tb + Vector3(0, 1.4, 0) + L.track_dir() * 3.2 + L.track_normal() * signf(L.rail_s(tb)) * 1.5, "look": tb + Vector3(0, 2.6, 0)})
+		shots.append({"name": "17_tree_roots", "pos": tb + Vector3(0, 1.25, 0) + L.track_dir() * 2.2 + L.track_normal() * signf(L.rail_s(tb)) * 1.0, "look": tb + Vector3(0, 0.45, 0)})
 		shots.append({"name": "15_tree_crown", "pos": tb + Vector3(0, 1.6, 0) + L.track_dir() * 1.6, "look": tb + Vector3(0, 6.5, 0) - L.track_normal() * signf(L.rail_s(tb)) * 2.0})
 	shots.append({"name": "16_window_close", "pos": L.rail_to_world(-21.0, -11.2, 2.6), "look": L.rail_to_world(-23.0, -13.4, 3.9)})
 	return shots
@@ -244,7 +268,10 @@ func verify_walk_test_result() -> bool:
 	print("[Verify] facade gap rays: %d cast, %d open %s" % [gaps["rays"], gaps["open"], str(gaps["first"])])
 	var clip: Dictionary = r["clip"]
 	print("[Verify] clip audit: %d footprints, %d overlapping pairs %s; %d props physics-tested, %d intersecting %s" % [clip["footprints"], clip["pair_overlaps"], str(clip["pairs"]), clip["phys_tested"], clip["phys_hits"], str(clip["hits"])])
-	return (r["stalls"] as Array).is_empty() and (r["timeouts"] as Array).is_empty() and bool(r["entered_izakaya"]) and int(gaps["open"]) == 0 and int(clip["pair_overlaps"]) == 0 and int(clip["phys_hits"]) == 0
+	var mbs := load("res://scripts/proc/mesh_builder.gd") as GDScript
+	var zf: Array = mbs.call("zfight_audit")
+	print("[Verify] z-fight audit: %d faces checked, %d coplanar overlapping pairs %s" % [mbs.get("audit_checked"), zf.size(), str(zf.slice(0, 4))])
+	return (r["stalls"] as Array).is_empty() and (r["timeouts"] as Array).is_empty() and bool(r["entered_izakaya"]) and int(gaps["open"]) == 0 and int(clip["pair_overlaps"]) == 0 and int(clip["phys_hits"]) == 0 and zf.is_empty()
 
 func _ambience() -> void:
 	ambience = Node.new()

@@ -17,6 +17,7 @@ audio assets.
 | ![Main crossing](docs/screenshots/01_crossing.jpg) | ![Sidewalk snow transition](docs/screenshots/02_sidewalk_snow.jpg) |
 | ![Parallel side road](docs/screenshots/03_side_road.jpg) | ![Building junction](docs/screenshots/04_junction.jpg) |
 | ![Izakaya interior](docs/screenshots/05_interior.jpg) | ![Rail tunnel portal in the boundary wall](docs/screenshots/08_wall_rail_portal.jpg) |
+| ![Izakaya front](docs/screenshots/09_shop_front.jpg) | ![Sakura roots flowing into the trunk](docs/screenshots/17_tree_roots.jpg) |
 
 *All screenshots are captured automatically by the `--verify` QC harness (see below).*
 
@@ -221,6 +222,12 @@ Objects placed later avoid what's already claimed:
 
 Air-conditioner units now hang on brackets under the sills instead of beside the windows.
 
+### No z-fighting
+Coplanar faces of different parts (a trim board flush on a wall, a snow cap on a parapet, neighbouring houses' corner posts, the boundary-wall runs at the corners) used to share one depth, and their textures flickered as the camera moved. Three things now prevent it:
+* **Depth layering in the mesh builder.** Every box is inflated by a sub-2 mm amount, and the thinner the part, the more it is inflated. Detail always wins over the surface it sits on, and two boxes never end up at the same depth.
+* **Targeted fixes** where parts were flush by construction: the machiya plinth, the beam and the door lintel; corner posts staggered between neighbours; boundary-wall runs that stop short and are offset at the corners.
+* **An automated audit.** In `--verify` (or `--zfight`, which also lists any pairs it finds), every box and quad face is registered in world space. Same-facing faces less than 0.01 mm apart whose rectangles overlap by more than 5 cm² are reported, and the QC fails unless the count is **0**.
+
 ### Texture detail
 * **Close-up grain:** a fine micro layer fades in within about 8 m of the camera, so nothing shimmers at distance.
 * **Wood:** knots and nail heads on the boards.
@@ -259,7 +266,8 @@ Interiors use hinoki panelling and *juraku* clay plaster.
 ### Trees
 * Limbs grow from inside their parent with a flared collar, and a knuckle closes every fork.
 * Blossom cards sit on their own spurs and twigs, so nothing floats.
-* Seven levels of branching, low root buttresses half-buried in a snow mound, and bark with fine, irregular Somei Yoshino lenticels.
+* Seven levels of branching, and bark with fine, irregular Somei Yoshino lenticels.
+* **Trunk and roots are one surface.** Below knee height the trunk continues as a lofted root flare. It starts from the trunk's exact first ring (same centre, frame, radius, 24 segments and normals) and swells into 4–6 buttress lobes. The lobes narrow into root ridges that run along the ground and sink under a low snow mound. Bark UVs continue across the joint, so there is no seam.
 * Steam over the ramen bowls rises as thin wisps rather than round puffs.
 
 ### People
@@ -298,9 +306,14 @@ Fixtures never show up as glowing orbs:
 
 ### Lighting standards
 `scripts/proc/lighting.gd` sets one palette for the whole map:
+* **Natural light carries the scene; lamps only accent it.**
+  * Sky ambient is up to 0.78, the twilight sun to 1.0 and SDFGI bounce to 1.35, with exposure at 1.12.
+  * A shadowless, specular-free cool "sky fill" light lifts alleys and north faces.
+  * Lamps and shop or shoji spill were turned down about 20 %.
+  * The QC shots' mean luminance rose from 0.22 to 0.31, and the share of near-black pixels in the side streets dropped from up to 34 % to under 13 %.
 * Streetlamps are 3200 K, and their energy is normalized by mount height, so the alleys and the main road receive the same illuminance.
 * Interiors and shoji spill are 2700 K.
-* The twilight sun's shadows reach 190 m, with tuned PSSM splits, cascade blending and a soft fade.
+* The twilight sun's shadows reach 120 m (the whole walled map), with tuned PSSM splits, cascade blending and a soft fade.
 * Fifteen overlapping, blended reflection probes cover the main road, the railway corridor and both alleys. The izakaya interior has its own probe.
 
 ### Audio (all synthesized with `AudioStreamGenerator`)
@@ -317,7 +330,9 @@ The sources themselves were rebuilt:
 * **Vending machines:** a pure low hum with no noise.
 * **Bell:** a rounder tone with fewer high partials.
 * **Train:** rounded clacks, a darker roar and a softer horn.
-* **Footsteps:** lower-cut grains.
+* **Footsteps:** each step is mixed over the tail of the previous one instead of cutting it off, which used to click.
+  * **Snow** is a soft compaction: sparse micro-crackles that swell and decay smoothly, over a low "whumpf", band-limited to about 2 kHz and normalized by loudness. The old step switched a noise gate every 2.5 ms, a 400 Hz zipper that sounded distorted. The new one is about 7 dB less bright.
+  * **Gravel** keeps its grains, but the gate now glides between levels.
 
 `--headless --audio-report` measures the master bus silently, using the dummy audio driver:
 
@@ -342,12 +357,19 @@ The sources themselves were rebuilt:
 
 `--verify` runs the build with full rendering and does the following:
 1. waits for SDFGI and the probes to converge;
-2. places a camera at **8 fixed shots**: the main crossing, a sidewalk snow-transition close-up, the parallel side road, a building-to-building junction, the izakaya interior, the train passing with the gates down, and the road and rail tunnel portals in the boundary wall;
+2. places a camera at **17 fixed shots**:
+   * the main crossing, a sidewalk snow-transition close-up, the parallel side road and a building-to-building junction;
+   * the izakaya interior and the train passing with the gates down;
+   * the road and rail tunnel portals in the boundary wall;
+   * the shop front, both of its sides, an aerial view and the view from its door;
+   * a sakura trunk, its roots and its crown;
+   * a snowy window close-up;
 3. saves PNGs plus draw-call, primitive and VRAM statistics to `./verify/` (next to the `.exe` when exported);
 4. runs the **navigation QC** (PASS/FAIL):
    * **Traversal.** The real player controller walks 3 routes, about 225 m in total. The routes go road → kerb → sidewalk, over the crossing deck and rails, along a zebra crossing into the alley, along both alleys, and over the izakaya threshold to the counter. A stall is any run of 10+ frames with under 35 % of the expected progress. Any stall or timed-out leg fails the test.
    * **Facade gaps.** About 1,600 rays are cast from the walkable street into every building row. Any ray that passes the facade line unobstructed is reported as an open gap.
-   * **Clip audit.** Every registered footprint is checked against every other (235 footprints, 0 overlapping pairs). Every free-standing prop is also physics-queried against buildings, fences, poles, machines and walls (167 props, 0 intersecting).
+   * **Clip audit.** Every registered footprint is checked against every other (214 footprints, 0 overlapping pairs). Every free-standing prop is also physics-queried against buildings, fences, poles, machines and walls (142 props, 0 intersecting).
+   * **Z-fight audit.** 42,148 box and quad faces are checked for coplanar overlaps: 0 pairs.
 5. exits cleanly.
 
 Extra QC flags:

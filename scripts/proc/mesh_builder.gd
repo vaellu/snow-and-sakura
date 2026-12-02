@@ -12,6 +12,21 @@ var color := Color.WHITE
 var use_uv2 := false
 var uv2 := Vector2.ZERO
 var _face_n := Vector3.UP
+## Z-fighting audit (enabled by --verify): every box() face is recorded and
+## transformed to world space when the mesh is instanced.
+static var audit_enabled := false
+static var audit_faces: Array = []
+static var _box_id := 0
+static var _quad_id := 0
+static var audit_checked := 0
+var _faces_local: Array = []
+## Depth layering: every box is inflated by a sub-2 mm amount that grows as the
+## box gets thinner, plus a small per-box step. Coplanar faces of different
+## boxes (a trim board flush on a wall, a snow cap on a parapet, two abutting
+## walls) therefore never share a depth and cannot z-fight; the thinner detail
+## always wins. Disable for geometry that must stay exact.
+var zbias := true
+var _in_box := false
 
 func _init() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -58,6 +73,11 @@ func tri(a: Vector3, b: Vector3, c: Vector3, n: Vector3, ua := Vector2.ZERO,
 func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3,
 		ua := Vector2(0, 0), ub := Vector2(1, 0), uc := Vector2(1, 1), ud := Vector2(0, 1),
 		col: Color = color) -> void:
+	if audit_enabled and not _in_box and (a + c - b - d).length_squared() < 1e-6:
+		var gn := (b - a).cross(d - a)
+		if gn.length_squared() > 1e-10:
+			_quad_id -= 1	# separate counter: auditing must not shift box ids
+			_faces_local.append([(a + b + c + d) * 0.25, gn.normalized(), (b - a) * 0.5, (d - a) * 0.5, _quad_id])
 	tri(a, b, c, n, ua, ub, uc, col)
 	tri(a, c, d, n, ua, uc, ud, col)
 
@@ -82,6 +102,14 @@ func quad_auto(a: Vector3, b: Vector3, c: Vector3, d: Vector3, facing := Vector3
 # --------------------------------------------------------------------------
 ## Axis aligned box in the local space of `xf`, centred on xf.origin.
 func box(xf: Transform3D, size: Vector3, col: Color = color, skip_bottom := false) -> void:
+	_box_id += 1
+	if zbias:
+		var mn := minf(size.x, minf(size.y, size.z))
+		var mx := maxf(size.x, maxf(size.y, size.z))
+		var md := size.x + size.y + size.z - mn - mx
+		var hsh := ((_box_id * 2654435761) >> 13) % 23
+		size += Vector3.ONE * 2.0 * (0.0003 + 0.0011 / (1.0 + 15.0 * mn) + 0.0004 / (1.0 + 3.0 * md)
+			+ 0.00025 / (1.0 + 0.7 * mx) + 0.00003 * float(hsh))
 	var h := size * 0.5
 	var b := xf.basis
 	var o := xf.origin
@@ -93,6 +121,7 @@ func box(xf: Transform3D, size: Vector3, col: Color = color, skip_bottom := fals
 		[Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0)],
 		[Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(0, 1, 0)],
 	]
+	_in_box = true
 	for f in faces:
 		var n: Vector3 = f[0]
 		if skip_bottom and n.y < -0.5:
@@ -109,8 +138,11 @@ func box(xf: Transform3D, size: Vector3, col: Color = color, skip_bottom := fals
 		var su := u.dot(size)
 		var sv := v.dot(size)
 		var wn := (b * n).normalized()
+		if audit_enabled:
+			_faces_local.append([o + b * c, wn, b * du, b * dv, _box_id])
 		quad(o + b * p0, o + b * p1, o + b * p2, o + b * p3, wn,
 			Vector2(0, 0), Vector2(su, 0), Vector2(su, sv), Vector2(0, sv), col)
+	_in_box = false
 
 ## Box given by two corner points in local frame of xf.
 func box_minmax(xf: Transform3D, mn: Vector3, mx: Vector3, col: Color = color, skip_bottom := false) -> void:
@@ -381,4 +413,115 @@ func to_instance(parent: Node, material: Material, name := "Mesh",
 	mi.mesh = m
 	mi.cast_shadow = shadows
 	parent.add_child(mi)
+	if audit_enabled and not _faces_local.is_empty():
+		audit_faces.append([mi, _faces_local.duplicate()])
 	return mi
+
+## Pairs of same-facing, coplanar (< 3 mm) faces from different boxes whose
+## rectangles overlap: these z-fight and make textures flicker.
+static func zfight_audit(min_area := 0.0005) -> Array:
+	var faces: Array = []
+	for rec in audit_faces:
+		var mi = rec[0]
+		if not is_instance_valid(mi) or not (mi as MeshInstance3D).is_visible_in_tree():
+			continue
+		var g: Transform3D = (mi as MeshInstance3D).global_transform
+		var label := "%s/%s" % [(mi as Node).get_parent().name, (mi as Node).name]
+		for f in rec[1]:
+			var wc: Vector3 = g * (f[0] as Vector3)
+			var wn: Vector3 = (g.basis * (f[1] as Vector3)).normalized()
+			if wn.y < -0.5 and wc.y < 0.05:
+				continue	# undersides resting on the ground are never seen
+			faces.append([wc, wn, g.basis * (f[2] as Vector3), g.basis * (f[3] as Vector3), f[4], label])
+	audit_checked = faces.size()
+	var buckets := {}
+	for i in faces.size():
+		var f: Array = faces[i]
+		var n: Vector3 = f[1]
+		var d := n.dot(f[0]) / 0.004
+		var kb := "%d,%d,%d," % [roundi(n.x * 50.0), roundi(n.y * 50.0), roundi(n.z * 50.0)]
+		var k0 := floori(d)
+		for k in [k0, k0 + 1 if d - k0 > 0.5 else k0 - 1]:
+			var key: String = kb + str(k)
+			if not buckets.has(key):
+				buckets[key] = []
+			buckets[key].append(i)
+	var out: Array = []
+	var seen := {}
+	for key in buckets:
+		var idx: Array = buckets[key]
+		if idx.size() < 2:
+			continue
+		for a in idx.size():
+			var fa: Array = faces[idx[a]]
+			for b in range(a + 1, idx.size()):
+				var fb: Array = faces[idx[b]]
+				if fa[4] == fb[4]:
+					continue
+				if absf((fa[1] as Vector3).dot((fb[0] as Vector3) - (fa[0] as Vector3))) > 0.00001:
+					continue
+				var pk := Vector2i(mini(idx[a], idx[b]), maxi(idx[a], idx[b]))
+				if seen.has(pk):
+					continue
+				seen[pk] = true
+				var area := _rect_overlap(fa, fb)
+				if area > min_area:
+					out.append([fa[5], fb[5], fa[0], snappedf(area, 0.0001), fb[0], fa[1], (fa[2] as Vector3).length() * 2.0, (fa[3] as Vector3).length() * 2.0, (fb[2] as Vector3).length() * 2.0, (fb[3] as Vector3).length() * 2.0])
+	return out
+
+## Approximate overlap area of two coplanar rectangles (centre, half-axes u, v).
+static func _rect_overlap(fa: Array, fb: Array) -> float:
+	var n: Vector3 = fa[1]
+	var ax := (fa[2] as Vector3)
+	if ax.length() < 1e-6:
+		return 0.0
+	var e1 := ax.normalized()
+	var e2 := n.cross(e1).normalized()
+	var pa := _proj(fa, e1, e2)
+	var pb := _proj(fb, e1, e2)
+	if not _sat(pa, pb):
+		return 0.0
+	# bounding overlap in the face frame (exact for aligned rectangles)
+	var a0 := Vector2(INF, INF)
+	var a1 := Vector2(-INF, -INF)
+	var b0 := Vector2(INF, INF)
+	var b1 := Vector2(-INF, -INF)
+	for p in pa:
+		a0 = a0.min(p)
+		a1 = a1.max(p)
+	for p in pb:
+		b0 = b0.min(p)
+		b1 = b1.max(p)
+	var ow := minf(a1.x, b1.x) - maxf(a0.x, b0.x)
+	var oh := minf(a1.y, b1.y) - maxf(a0.y, b0.y)
+	return maxf(ow, 0.0) * maxf(oh, 0.0)
+
+static func _proj(f: Array, e1: Vector3, e2: Vector3) -> PackedVector2Array:
+	var c: Vector3 = f[0]
+	var u: Vector3 = f[2]
+	var v: Vector3 = f[3]
+	var out := PackedVector2Array()
+	for s in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var p: Vector3 = c + u * s.x + v * s.y
+		out.append(Vector2(p.dot(e1), p.dot(e2)))
+	return out
+
+static func _sat(a: PackedVector2Array, b: PackedVector2Array) -> bool:
+	for poly in [a, b]:
+		var pp: PackedVector2Array = poly
+		for i in 4:
+			var e := pp[(i + 1) % 4] - pp[i]
+			var axis := Vector2(-e.y, e.x).normalized()
+			var amin := INF
+			var amax := -INF
+			var bmin := INF
+			var bmax := -INF
+			for p in a:
+				amin = minf(amin, p.dot(axis))
+				amax = maxf(amax, p.dot(axis))
+			for p in b:
+				bmin = minf(bmin, p.dot(axis))
+				bmax = maxf(bmax, p.dot(axis))
+			if amax <= bmin + 0.002 or bmax <= amin + 0.002:
+				return false
+	return true

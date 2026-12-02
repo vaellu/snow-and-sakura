@@ -11,7 +11,7 @@ static func lp_coef(cutoff: float, rate := RATE) -> float:
 static func footstep(surface: String, rng: RandomNumberGenerator) -> PackedFloat32Array:
 	match surface:
 		"snow":
-			return _crunch(rng, 0.30, 2.0, 1300.0, 0.32, 2.5)
+			return _snow(rng)
 		"gravel":
 			return _crunch(rng, 0.26, 3.0, 1000.0, 0.4, 5.0)
 		"wood":
@@ -39,19 +39,79 @@ static func _crunch(rng: RandomNumberGenerator, dur: float, sharp: float, cutoff
 	var a2 := lp_coef(180.0)
 	var grain_len := int(grain_ms * 0.001 * RATE)
 	var gate := 0.0
+	var gate_target := 0.0
 	# two-stage step: heel then roll to toe
 	var heel := rng.randf_range(0.0, 0.01)
 	var toe := rng.randf_range(0.08, 0.12)
 	for i in n:
 		var t := float(i) / RATE
 		if i % maxi(grain_len, 1) == 0:
-			gate = pow(rng.randf(), sharp)
+			gate_target = pow(rng.randf(), sharp)
+		# glide between grain levels: a stepped gate is an audible zipper buzz
+		gate += (gate_target - gate) * 0.08
 		var e := 0.75 * _env_ad(maxf(t - heel, 0.0), 0.012, 0.045) + 0.6 * _env_ad(maxf(t - toe, 0.0), 0.02, 0.06)
 		var x := (rng.randf() * 2.0 - 1.0) * gate
 		lp += (x - lp) * a
 		lp2 += (lp - lp2) * a2
 		hp = lp - lp2
 		out[i] = hp * e * amp * 2.2
+	return out
+
+## Fresh snow underfoot: a soft, damped compaction. Sparse micro-crackles
+## (Poisson grains, each a smooth decaying burst rather than a hard gate) ride
+## on a low "whumpf" of the foot pressing the pack down. Everything is band
+## limited to ~2 kHz and normalised, so it is muffled but never gritty.
+static func _snow(rng: RandomNumberGenerator) -> PackedFloat32Array:
+	var dur := 0.36
+	var n := int(dur * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var heel := rng.randf_range(0.0, 0.008)
+	var toe := rng.randf_range(0.09, 0.13)
+	var bright := rng.randf_range(0.85, 1.15)
+	var a_l1 := lp_coef(1900.0 * bright)
+	var a_l2 := lp_coef(2400.0 * bright)
+	var a_hp := lp_coef(140.0)
+	var a_body := lp_coef(260.0)
+	var a_body2 := lp_coef(420.0)
+	var grain := 0.0          # current grain envelope (exponential decay)
+	var grain_rise := 0.0     # smoothed: grains swell over ~0.4 ms, no clicks
+	var g_decay := exp(-1.0 / (0.0022 * RATE))
+	var l1 := 0.0
+	var l2 := 0.0
+	var hp := 0.0
+	var b1 := 0.0
+	var b2 := 0.0
+	var peak := 0.0
+	var sum2 := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var env := 0.9 * _env_ad(maxf(t - heel, 0.0), 0.018, 0.05) + 0.7 * _env_ad(maxf(t - toe, 0.0), 0.025, 0.065)
+		# crackle density follows the pressure envelope (up to ~700 grains/s)
+		if rng.randf() < env * 700.0 / RATE:
+			grain = maxf(grain, rng.randf_range(0.35, 1.0))
+		grain *= g_decay
+		grain_rise += (grain - grain_rise) * 0.06
+		var noise := rng.randf() * 2.0 - 1.0
+		var crackle := noise * grain_rise
+		l1 += (crackle - l1) * a_l1
+		l2 += (l1 - l2) * a_l2
+		hp += (l2 - hp) * a_hp
+		var c := l2 - hp
+		# low compaction body
+		b1 += ((rng.randf() * 2.0 - 1.0) - b1) * a_body
+		b2 += (b1 - b2) * a_body2
+		var v := c * 1.0 + b2 * env * 2.2
+		# gentle fade-in / fade-out so the sample never starts or ends on a step
+		v *= minf(1.0, t / 0.003) * minf(1.0, (dur - t) / 0.04)
+		out[i] = v
+		peak = maxf(peak, absf(v))
+		sum2 += v * v
+	# level by loudness (like the old step), with a low peak ceiling
+	var rms := sqrt(sum2 / n)
+	var g := minf(0.024 / maxf(rms, 1e-6), 0.2 / maxf(peak, 1e-6))
+	for i in n:
+		out[i] *= g
 	return out
 
 ## Hard wet surface: heel click + toe click + small splash.

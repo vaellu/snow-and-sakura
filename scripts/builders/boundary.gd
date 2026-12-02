@@ -44,10 +44,17 @@ func build_boundary(root: Node3D) -> Node3D:
 		[Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(-HALF, 0, 0)), [[rail_z - RAIL_HALF, rail_z + RAIL_HALF, "rail"]]],
 		[Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(HALF, 0, 0)), [[rail_z - RAIL_HALF, rail_z + RAIL_HALF, "rail"]]],
 	]
-	for sd in sides:
+	for si in sides.size():
+		var sd: Array = sides[si]
 		var frame: Transform3D = sd[0]
 		var openings: Array = sd[1]
-		var a := -HALF - T_BASE * 0.5
+		# The runs overlap at the four corners. Stagger them so no two faces
+		# share a plane there (z-fighting): the east/west runs sit 3 mm higher
+		# and every run stops a few mm short of the other run's outer face.
+		var trim := 0.004 if si < 2 else 0.008
+		if si >= 2:
+			frame.origin.y += 0.003
+		var a := -HALF - T_BASE * 0.5 + trim
 		var cuts: Array = []
 		for o in openings:
 			cuts.append(o)
@@ -58,7 +65,7 @@ func build_boundary(root: Node3D) -> Node3D:
 			_segment(frame, a, lo - 1.2)
 			_portal(frame, lo, hi, str(o[2]))
 			a = hi + 1.2
-		_segment(frame, a, HALF + T_BASE * 0.5)
+		_segment(frame, a, HALF + T_BASE * 0.5 - trim)
 	stone.to_instance(node, Mats.surface("stone_wall"), "WallStoneBase")
 	plaster.to_instance(node, Mats.surface("earth_plaster"), "WallPlaster")
 	lines.to_instance(node, Mats.surface("plaster", {"albedo": Color(0.92, 0.9, 0.84), "albedo_b": Color(0.85, 0.83, 0.78)}), "WallSujiLines")

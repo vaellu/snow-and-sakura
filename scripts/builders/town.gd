@@ -516,12 +516,15 @@ func _machiya(xf: Transform3D, w: float, d: float, detailed: bool) -> void:
 	for ex: float in [-1.0, 1.0]:
 		_m(base_mat).box_minmax(Transform3D.IDENTITY, Vector3(ex * w * 0.5 - 0.03, 0, -d), Vector3(ex * w * 0.5 + 0.03, base_h, -0.12))
 	# stone plinth
-	_m("concrete").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, 0, -0.2), Vector3(w * 0.5, 0.16, 0.06))
+	# (inset 6 mm at the ends and 5 mm proud of the jambs so no faces coincide)
+	_m("concrete").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.006, 0, -0.2), Vector3(w * 0.5 - 0.006, 0.16, 0.065))
 	# ground floor facade: posts, beam, lattice, entrance
 	var post := 0.14
-	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, 0, -0.14), Vector3(-w * 0.5 + post, h1, 0.04))
-	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(w * 0.5 - post, 0, -0.14), Vector3(w * 0.5, h1, 0.04))
-	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, h1 - 0.25, -0.14), Vector3(w * 0.5, h1 + 0.05, 0.06))
+	# corner posts of neighbouring houses meet flush: stagger their faces
+	var pz := 0.04 + 0.004 * float(_b.get_index() % 3)
+	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, 0, -0.14), Vector3(-w * 0.5 + post, h1, pz))
+	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(w * 0.5 - post, 0, -0.14), Vector3(w * 0.5, h1, pz))
+	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, h1 - 0.25, -0.135), Vector3(w * 0.5, h1 + 0.05, 0.057))
 	var door_w := 1.7
 	var door_x := rng.randf_range(-w * 0.5 + 1.2, w * 0.5 - 1.2 - door_w * 0.5) if w > 5.0 else 0.0
 	var is_shop := rng.randf() < 0.45
@@ -561,7 +564,7 @@ func _machiya(xf: Transform3D, w: float, d: float, detailed: bool) -> void:
 	var dx := door_x
 	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(dx - door_w * 0.5 - 0.06, 0, -0.1), Vector3(dx - door_w * 0.5, 2.2, 0.06))
 	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(dx + door_w * 0.5, 0, -0.1), Vector3(dx + door_w * 0.5 + 0.06, 2.2, 0.06))
-	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(dx - door_w * 0.5 - 0.06, 2.2, -0.1), Vector3(dx + door_w * 0.5 + 0.06, 2.3, 0.06))
+	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(dx - door_w * 0.5 - 0.07, 2.2, -0.1), Vector3(dx + door_w * 0.5 + 0.07, 2.3, 0.07))
 	if is_shop:
 		# glazed sliding doors, lit interior, noren curtain and a lantern
 		var lc := WARM * rng.randf_range(0.8, 1.1)

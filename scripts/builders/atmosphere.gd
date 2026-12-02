@@ -24,11 +24,11 @@ static func build(root: Node3D) -> Dictionary:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 1.0
-	env.ambient_light_energy = 0.45
+	env.ambient_light_energy = 0.78
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.95
+	env.tonemap_exposure = 1.12
 	env.tonemap_white = 6.0
 
 	env.ssr_enabled = true
@@ -56,7 +56,7 @@ static func build(root: Node3D) -> Dictionary:
 	env.sdfgi_cascades = 3
 	env.sdfgi_min_cell_size = 0.2
 	env.sdfgi_bounce_feedback = 0.55
-	env.sdfgi_energy = 1.1
+	env.sdfgi_energy = 1.35
 	env.sdfgi_normal_bias = 1.1
 	env.sdfgi_probe_bias = 1.1
 
@@ -95,7 +95,7 @@ static func build(root: Node3D) -> Dictionary:
 	env.volumetric_fog_length = 72.0
 	env.volumetric_fog_detail_spread = 2.0
 	env.volumetric_fog_gi_inject = 0.6
-	env.volumetric_fog_ambient_inject = 0.25
+	env.volumetric_fog_ambient_inject = 0.3
 	env.volumetric_fog_sky_affect = 0.4
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	env.volumetric_fog_temporal_reprojection_amount = 0.92
@@ -121,7 +121,7 @@ static func build(root: Node3D) -> Dictionary:
 	sun.name = "TwilightSun"
 	sun.basis = Basis.looking_at(-SUN_DIR.normalized(), Vector3.UP)
 	sun.light_color = Color(1.0, 0.66, 0.52)
-	sun.light_energy = 0.75
+	sun.light_energy = 1.0
 	sun.light_indirect_energy = 1.0
 	# the sun is already below the horizon (no visible disc): keep its glint
 	# off glass and puddles so it never shows up as a mysterious glowing ball
@@ -135,6 +135,20 @@ static func build(root: Node3D) -> Dictionary:
 	# the diorama spans ~130 m corner to corner from any standing point: keep
 	# the whole map inside the cascades and fade gently instead of cutting off
 	sun.directional_shadow_max_distance = 120.0
+	# --- Sky fill: the bright overcast twilight dome lights the streets too,
+	# so alleys and north faces read clearly without leaning on the lamps.
+	# Shadowless, no specular (no glints), not in fog.
+	var fill := DirectionalLight3D.new()
+	fill.name = "SkyFill"
+	fill.basis = Basis.looking_at(Vector3(0.25, -1.0, 0.35).normalized(), Vector3.FORWARD)
+	fill.light_color = Color(0.68, 0.74, 0.95)
+	fill.light_energy = 0.32
+	fill.light_indirect_energy = 0.5
+	fill.light_specular = 0.0
+	fill.light_volumetric_fog_energy = 0.0
+	fill.shadow_enabled = false
+	fill.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	root.add_child(fill)
 	sun.directional_shadow_split_1 = 0.07
 	sun.directional_shadow_split_2 = 0.2
 	sun.directional_shadow_split_3 = 0.5
