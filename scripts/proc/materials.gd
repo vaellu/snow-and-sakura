@@ -98,7 +98,7 @@ const PRESETS := {
 	"paint_red": {"albedo": Color(0.65, 0.07, 0.05), "albedo_b": Color(0.5, 0.05, 0.04), "roughness": 0.45},
 	"ballast": {"albedo": Color(0.5, 0.47, 0.43), "albedo_b": Color(0.2, 0.19, 0.18), "roughness": 0.9, "pattern": 7, "snow_patchiness": 0.5, "wetness": 0.5, "normal_strength": 0.9, "tex_scale": 0.6, "parallax_depth": 0.04},
 	"sleeper": {"albedo": Color(0.3, 0.25, 0.2), "albedo_b": Color(0.13, 0.1, 0.08), "roughness": 0.85, "normal_strength": 0.8, "tex_scale": 1.2, "grime": 0.0, "snow_threshold": 0.6},
-	"bark": {"albedo": Color(0.26, 0.2, 0.18), "albedo_b": Color(0.1, 0.08, 0.075), "roughness": 0.92, "normal_strength": 1.1, "tex_scale": 2.2, "grime": 0.0, "snow_threshold": 0.35, "wetness": 0.55, "pattern": 14},
+	"bark": {"albedo": Color(0.26, 0.2, 0.18), "albedo_b": Color(0.1, 0.08, 0.075), "roughness": 0.92, "normal_strength": 1.1, "tex_scale": 2.2, "grime": 0.0, "snow_threshold": 0.62, "wetness": 0.55, "pattern": 14},
 	"stone_wall": {"albedo": Color(0.42, 0.42, 0.42), "albedo_b": Color(0.24, 0.24, 0.25), "roughness": 0.85, "pattern": 4, "pattern_size": 0.62, "normal_strength": 0.8, "grain_amount": 0.6, "grime": 0.5, "snow_threshold": 0.6, "parallax_depth": 0.05, "moss": 0.8},
 	"earth_plaster": {"albedo": Color(0.7, 0.55, 0.36), "albedo_b": Color(0.55, 0.41, 0.25), "roughness": 0.9, "grime": 0.55, "normal_strength": 0.15, "detail_contrast": 0.4, "micro_normal_strength": 0.5, "micro_scale": 4.0, "wall_cracks": 0.6},
 	"straw": {"albedo": Color(0.78, 0.64, 0.38), "albedo_b": Color(0.5, 0.38, 0.2), "roughness": 0.97, "pattern": 1, "pattern_size": 0.025, "normal_strength": 0.9, "grime": 0.15, "wetness": 0.2, "parallax_depth": 0.006},

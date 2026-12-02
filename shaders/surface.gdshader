@@ -270,10 +270,11 @@ void fragment() {
 		// Somei Yoshino bark: smooth grey-brown skin with horizontal lenticel
 		// dashes (tube UV: x around the limb, y along it in metres)
 		vec2 bu = UV;
-		float row = floor(bu.y * 9.0);
-		float band = fract(bu.y * 9.0);
-		float dash = step(0.45, fract(bu.x * 7.0 + hash11(row) * 3.0));
-		float lent = (1.0 - smoothstep(0.05, 0.11, abs(band - 0.5))) * dash;
+		float row = floor(bu.y * 14.0);
+		float band = fract(bu.y * 14.0 + (hash11(floor(bu.x * 5.0) + row) - 0.5) * 0.3);
+		float cellx = floor(bu.x * 11.0 + hash11(row) * 5.0);
+		float dash = step(0.62, hash21(vec2(cellx, row)));
+		float lent = (1.0 - smoothstep(0.025, 0.06, abs(band - 0.5))) * dash * 0.65;
 		float plates = texture(detail_tex, vec2(bu.x * 2.0, bu.y * 0.35)).r;
 		base = mix(albedo_b, albedo, smoothstep(0.25, 0.75, plates));
 		base = mix(base, vec3(0.3, 0.19, 0.14), lent * 0.75);

@@ -153,18 +153,27 @@ static func build(root: Node3D, canopy_points: Array[Vector3], steam_points: Arr
 		node.add_child(pe)
 
 	# --- steam over the ramen bowls
+	# thin vertical wisps (Y-billboards) rather than round puffs
+	var wisp := Image.create(32, 128, false, Image.FORMAT_RGBA8)
+	for y in 128:
+		for x in 32:
+			var u := (float(x) / 31.0 - 0.5) * 2.0
+			var v := float(y) / 127.0
+			var a := exp(-u * u * 6.0) * sin(v * PI) * (0.75 + 0.25 * sin(v * 19.0 + u * 3.0))
+			wisp.set_pixel(x, y, Color(1, 1, 1, clampf(a, 0.0, 1.0)))
+	wisp.generate_mipmaps()
 	var steam_mat := StandardMaterial3D.new()
-	steam_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	steam_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 	steam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	steam_mat.albedo_texture = soft_dot_texture()
+	steam_mat.albedo_texture = ImageTexture.create_from_image(wisp)
 	steam_mat.vertex_color_use_as_albedo = true
 	steam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	steam_mat.disable_receive_shadows = true
 	var ramp := Gradient.new()
 	ramp.set_color(0, Color(1, 0.97, 0.92, 0.0))
 	ramp.set_color(1, Color(1, 0.97, 0.92, 0.0))
-	ramp.add_point(0.2, Color(0.9, 0.82, 0.72, 0.045))
-	ramp.add_point(0.6, Color(0.9, 0.82, 0.72, 0.02))
+	ramp.add_point(0.25, Color(0.92, 0.88, 0.82, 0.07))
+	ramp.add_point(0.65, Color(0.92, 0.88, 0.82, 0.03))
 	var ramp_tex := GradientTexture1D.new()
 	ramp_tex.gradient = ramp
 	var grow := Curve.new()
@@ -175,7 +184,7 @@ static func build(root: Node3D, canopy_points: Array[Vector3], steam_points: Arr
 	for sp in steam_points:
 		var st := GPUParticles3D.new()
 		st.name = "RamenSteam"
-		st.amount = 36
+		st.amount = 22
 		st.lifetime = 2.6
 		st.preprocess = 3.0
 		st.local_coords = false
@@ -195,13 +204,11 @@ static func build(root: Node3D, canopy_points: Array[Vector3], steam_points: Arr
 		p.turbulence_influence_max = 0.12
 		p.color_ramp = ramp_tex
 		p.scale_curve = grow_tex
-		p.scale_min = 0.1
-		p.scale_max = 0.18
-		p.angle_min = -180.0
-		p.angle_max = 180.0
+		p.scale_min = 0.8
+		p.scale_max = 1.2
 		st.process_material = p
 		var sq := QuadMesh.new()
-		sq.size = Vector2(1, 1)
+		sq.size = Vector2(0.05, 0.24)
 		sq.material = steam_mat
 		st.draw_pass_1 = sq
 		st.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

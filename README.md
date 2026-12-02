@@ -259,7 +259,8 @@ Interiors use hinoki panelling and *juraku* clay plaster.
 ### Trees
 * Limbs grow from inside their parent with a flared collar, and a knuckle closes every fork.
 * Blossom cards sit on their own spurs and twigs, so nothing floats.
-* Seven levels of branching, buried root buttresses, and bark with Somei Yoshino lenticels.
+* Seven levels of branching, low root buttresses half-buried in a snow mound, and bark with fine, irregular Somei Yoshino lenticels.
+* Steam over the ramen bowls rises as thin wisps rather than round puffs.
 
 ### People
 The flat 2D silhouettes in the shop windows and train windows are gone. Without real character assets, procedurally generated people wouldn't look realistic, so the scene is unpeopled. The train windows show grab rails and hanging strap handles instead.

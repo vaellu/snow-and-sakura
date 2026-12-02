@@ -106,14 +106,25 @@ func _tree(parent: Node3D, frame: Transform3D, base: Vector3, lean_dir: Vector3,
 	for i in 7:
 		var a := TAU * i / 7.0 + rng.randf() * 0.4
 		var rd := Vector3(cos(a), 0, sin(a))
-		var reach := rng.randf_range(0.45, 0.75)
-		var pts := PackedVector3Array([base + Vector3(0, 0.55, 0) + rd * 0.05, base + rd * 0.24 + Vector3(0, 0.12, 0), base + rd * reach * 0.7 + Vector3(0, -0.06, 0), base + rd * reach + Vector3(0, -0.2, 0)])
-		bark.tube(pts, PackedFloat32Array([0.19 * scale, 0.12 * scale, 0.07 * scale, 0.03]), 10, Color.WHITE, false)
+		var reach := rng.randf_range(0.38, 0.6)
+		var pts := PackedVector3Array([base + Vector3(0, 0.32, 0) + rd * 0.08, base + rd * 0.24 + Vector3(0, 0.07, 0), base + rd * reach * 0.75 + Vector3(0, -0.05, 0), base + rd * reach + Vector3(0, -0.18, 0)])
+		bark.tube(pts, PackedFloat32Array([0.15 * scale, 0.1 * scale, 0.06 * scale, 0.03]), 10, Color.WHITE, false)
+	# a soft snow mound buries the root flares around the trunk
+	var mound := MB.new()
+	var mp := PackedVector2Array()
+	for k in 13:
+		var r := 1.15 * scale * float(k) / 12.0
+		mp.append(Vector2(r, 0.24 * scale * pow(1.0 - pow(float(k) / 12.0, 2.0), 1.2) - 0.03))
+	mp.reverse()
+	mp.append(Vector2(0.0, 0.17 * scale))
+	mp.reverse()
+	mound.lathe(Transform3D(Basis(), base), mp, 22)
 	var t := Node3D.new()
 	t.name = "SomeiYoshino_%d" % tree_count
 	t.transform = frame
 	parent.add_child(t)
 	bark.to_instance(t, Mats.surface("bark"), "Branches")
+	mound.to_instance(t, Mats.surface("snow", {"snow_patchiness": 0.15}), "SnowMound")
 	# blossom crown
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
