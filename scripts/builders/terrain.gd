@@ -155,11 +155,28 @@ static func _alleys(parent: Node3D) -> void:
 			var xa0 := L.rail_x_at_world_x(edge, z0)
 			var xa1 := L.rail_x_at_world_x(edge, z1)
 			var xf0 := far * side
-			# quad from the street edge outwards
-			var y := 0.035
-			var a := Vector3(xa0, y, z0); var b := Vector3(xf0, y, z0)
-			var c := Vector3(xf0, y, z1); var d := Vector3(xa1, y, z1)
-			mb.quad_auto(a, b, c, d, Vector3.UP)
+			# Paving from the street edge outwards. Near the crossing the sidewalk
+			# is raised well above the alley, so the pavers start flush with the
+			# sidewalk top and ramp down to alley level: no kerb face, no step.
+			var ds := [0.0, 0.3, 0.65, 1.05, 1.5, 2.0, 2.6, 3.4, far]
+			var nzs := 8
+			for iz in nzs:
+				var za := lerpf(z0, z1, float(iz) / nzs)
+				var zb := lerpf(z0, z1, float(iz + 1) / nzs)
+				var ea := L.rail_x_at_world_x(edge, za)
+				var eb := L.rail_x_at_world_x(edge, zb)
+				for ix in ds.size() - 1:
+					var d0: float = ds[ix]
+					var d1: float = minf(ds[ix + 1], absf(xf0 - ea))
+					var pa := Vector3(ea + side * d0, 0, za)
+					var pb := Vector3(ea + side * d1, 0, za)
+					var pc := Vector3(eb + side * d1, 0, zb)
+					var pd := Vector3(eb + side * d0, 0, zb)
+					pa.y = _alley_height(rx * pa, d0, side)
+					pb.y = _alley_height(rx * pb, d1, side)
+					pc.y = _alley_height(rx * pc, d1, side)
+					pd.y = _alley_height(rx * pd, d0, side)
+					mb.quad_auto(pa, pb, pc, pd, Vector3.UP)
 			# edge kerbs and gutter on the building side
 			var gz0: float = z1 if zc > 0 else z0 - 0.4
 			var gz1: float = gz0 + 0.4
@@ -175,6 +192,13 @@ static func _alleys(parent: Node3D) -> void:
 	gutter.to_instance(parent, Mats.surface("concrete_tile", {"pattern_size": 0.5}), "Gutters").transform = rx
 	var body := static_body(parent, "AlleyBody", "stone")
 	add_trimesh(body, alley_mesh, rx)
+
+## Alley paving height at a world point `d` metres beyond the street edge:
+## flush with the sidewalk top at the edge, easing down to 3.5 cm by ~2.2 m.
+static func _alley_height(wp: Vector3, d: float, side: float) -> float:
+	var ex := L.STREET_EDGE * side
+	var top := L.road_surface(ex, wp.z) + L.CURB_H * L.curb_factor(ex, wp.z) - 0.004
+	return lerpf(maxf(top, 0.035), 0.035, smoothstep(0.0, 2.2, d))
 
 ## Plowed, slushy snow banks along the kerbs and sidewalk edges.
 static func build_snowbanks(parent: Node3D) -> void:
@@ -226,12 +250,13 @@ static func _bank(mb: MB, base: Vector3, z0: float, z1: float, width: float, hei
 	var n := FastNoiseLite.new()
 	n.seed = seed
 	n.frequency = 0.6
-	var segs := maxi(4, int((z1 - z0) * 3.0))
+	var segs := maxi(8, int((z1 - z0) * 4.0))
 	var hw := width * 0.5
 	var fn := func(x: float, z: float) -> float:
-		var zt := (z - z0) / (z1 - z0)
-		var endf := sin(clampf(zt, 0.0, 1.0) * PI)
-		endf = pow(endf, 0.35)
+		# long, soft tapers at both ends (shovelled snow slumps; it never stops
+		# in a vertical wall)
+		var ramp := minf(1.4, (z1 - z0) * 0.4)
+		var endf := smoothstep(0.0, ramp, z - z0) * smoothstep(0.0, ramp, z1 - z)
 		var across := 1.0 - pow(absf(x) / hw, 2.0)
 		var hh := height * (0.75 + 0.5 * n.get_noise_2d(z * 1.0, x * 2.0)) * endf
 		var bump := n.get_noise_2d(z * 4.0 + 10.0, x * 6.0) * 0.04
@@ -259,7 +284,16 @@ static func _embankments(parent: Node3D) -> void:
 			var t := clampf((x - L.STREET_EDGE) / w, 0.0, 1.0)
 			var top := L.road_surface(L.STREET_EDGE * sg, z) + L.CURB_H * L.curb_factor(L.STREET_EDGE * sg, z)
 			var bump := n2(x * 2.0, z * 2.0) * 0.03
-			return lerpf(top - 0.01, -0.06, smoothstep(0.0, 1.0, t)) + bump * t * (1.0 - t)
+			var h := lerpf(top - 0.01, -0.06, smoothstep(0.0, 1.0, t)) + bump * t * (1.0 - t)
+			# where the paved alleys cross, the snow slope tucks under the
+			# paving instead of lying over it as a sheet with a hard edge
+			var wp := Vector3(x * sg, 0, z)
+			var s_r := absf(wp.dot(L.track_normal()))
+			var inside := smoothstep(L.ALLEY_Z - L.ALLEY_HALF - 0.6, L.ALLEY_Z - L.ALLEY_HALF, s_r) * (1.0 - smoothstep(L.ALLEY_Z + L.ALLEY_HALF, L.ALLEY_Z + L.ALLEY_HALF + 0.6, s_r))
+			h = lerpf(h, minf(h, 0.0), inside)
+			# and it melts into the ground at its ends instead of stopping dead
+			var fade := 1.0 - smoothstep(10.0, 12.5, absf(z))
+			return lerpf(-0.06, h, fade)
 		var xf := Transform3D(Basis.from_scale(Vector3(sg, 1, 1)), Vector3.ZERO)
 		mb.grid(xf, L.STREET_EDGE, -12.5, L.STREET_EDGE + w, 12.5, 6, 60, fn)
 	var mi := mb.to_instance(parent, Mats.surface("snow", {"snow_patchiness": 0.3}), "CrossingEmbankment")

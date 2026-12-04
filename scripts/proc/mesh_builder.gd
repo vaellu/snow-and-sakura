@@ -108,8 +108,17 @@ func box(xf: Transform3D, size: Vector3, col: Color = color, skip_bottom := fals
 		var mx := maxf(size.x, maxf(size.y, size.z))
 		var md := size.x + size.y + size.z - mn - mx
 		var hsh := ((_box_id * 2654435761) >> 13) % 23
-		size += Vector3.ONE * 2.0 * (0.0003 + 0.0011 / (1.0 + 15.0 * mn) + 0.0004 / (1.0 + 3.0 * md)
-			+ 0.00025 / (1.0 + 0.7 * mx) + 0.00003 * float(hsh))
+		var base_e := 0.0003 + 0.0011 / (1.0 + 15.0 * mn) + 0.0004 / (1.0 + 3.0 * md) + 0.00025 / (1.0 + 0.7 * mx)
+		# deterministic de-confliction: step to the next depth level while any
+		# face would coincide with an overlapping face already placed in this
+		# layer space (one building, or one builder's local frame)
+		var e := base_e + 0.00003 * float(hsh)
+		for attempt in 23:
+			e = base_e + 0.00003 * float((hsh + attempt) % 23)
+			if not _plane_conflict(xf, size * 0.5 + Vector3.ONE * e):
+				break
+		_plane_register(xf, size * 0.5 + Vector3.ONE * e)
+		size += Vector3.ONE * 2.0 * e
 	var h := size * 0.5
 	var b := xf.basis
 	var o := xf.origin
@@ -143,6 +152,51 @@ func box(xf: Transform3D, size: Vector3, col: Color = color, skip_bottom := fals
 		quad(o + b * p0, o + b * p1, o + b * p2, o + b * p3, wn,
 			Vector2(0, 0), Vector2(su, 0), Vector2(su, sv), Vector2(0, sv), col)
 	_in_box = false
+
+## World-space plane registry used by the box depth layering. Builders whose
+## meshes live in a local frame set layer_xform to that frame's world
+## transform, so neighbouring buildings are de-conflicted against each other.
+static var _planes: Dictionary = {}
+static var layer_xform := Transform3D.IDENTITY
+const _PLANE_Q := 0.00002
+
+static func _box_faces(lxf: Transform3D, h: Vector3) -> Array:
+	var out: Array = []
+	var xf := layer_xform * lxf
+	var b := xf.basis
+	for f in [[Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 0)], [Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 0)],
+			[Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1)], [Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1)],
+			[Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0)], [Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(0, 1, 0)]]:
+		var n: Vector3 = f[0]
+		var c: Vector3 = xf.origin + b * (n * h)
+		var wn := (b * n).normalized()
+		out.append([c, wn, b * ((f[1] as Vector3) * h), b * ((f[2] as Vector3) * h)])
+	return out
+
+static func _plane_key(wn: Vector3, d: float) -> String:
+	return "%d,%d,%d,%d" % [roundi(wn.x * 50.0), roundi(wn.y * 50.0), roundi(wn.z * 50.0), roundi(d / _PLANE_Q)]
+
+func _plane_conflict(xf: Transform3D, h: Vector3) -> bool:
+	for f in _box_faces(xf, h):
+		var wn: Vector3 = f[1]
+		var d := wn.dot(f[0])
+		var k0 := roundi(d / _PLANE_Q)
+		for k in [k0 - 1, k0, k0 + 1]:
+			var key := "%d,%d,%d,%d" % [roundi(wn.x * 50.0), roundi(wn.y * 50.0), roundi(wn.z * 50.0), k]
+			if not _planes.has(key):
+				continue
+			for g in _planes[key]:
+				if _rect_overlap([f[0], wn, f[2], f[3]], g) > 0.0002:
+					return true
+	return false
+
+func _plane_register(xf: Transform3D, h: Vector3) -> void:
+	for f in _box_faces(xf, h):
+		var wn: Vector3 = f[1]
+		var key := _plane_key(wn, wn.dot(f[0]))
+		if not _planes.has(key):
+			_planes[key] = []
+		_planes[key].append([f[0], wn, f[2], f[3]])
 
 ## Box given by two corner points in local frame of xf.
 func box_minmax(xf: Transform3D, mn: Vector3, mx: Vector3, col: Color = color, skip_bottom := false) -> void:

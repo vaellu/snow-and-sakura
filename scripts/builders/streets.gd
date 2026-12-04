@@ -205,6 +205,9 @@ func _hanami_lanterns() -> void:
 	var xforms: Array[Transform3D] = []
 	var colors: Array[Color] = []
 	var posts := MB.new()
+	var footing := MB.new()
+	var iron := MB.new()
+	var rope := MB.new()
 	var light_i := 0
 	for zs: float in [-1.0, 1.0]:
 		var zr := zs * 8.4
@@ -218,19 +221,32 @@ func _hanami_lanterns() -> void:
 			var post_pts: Array[Vector3] = []
 			while px <= b + 0.01:
 				var base := rx * Vector3(px, 0, zr)
-				posts.box(Transform3D(rx.basis, base + Vector3(0, 1.6, 0)), Vector3(0.1, 3.2, 0.1), Color(0.35, 0.25, 0.18))
-				Occ.add(base, 0.08, 0.0, 3.2, "lantern_post")
-				post_pts.append(base + Vector3(0, 3.05, 0))
+				_hanami_post(base, rx.basis, posts, footing, iron, rope)
+				Occ.add(base, 0.14, 0.0, 3.3, "lantern_post")
+				post_pts.append(base + Vector3(0, 3.0, 0))
 				px += 6.0
 			for i in post_pts.size() - 1:
 				var p0 := post_pts[i]
 				var p1 := post_pts[i + 1]
-				_span(p0, p1, 0.25, 0.006, 8)
+				# hemp rope in a true catenary between the posts' eye bolts
+				var sag := 0.3
+				var rp := PackedVector3Array()
+				var rr := PackedFloat32Array()
+				for k in 17:
+					var t := float(k) / 16.0
+					rp.append(_catenary(p0, p1, sag, t))
+					rr.append(0.0085)
+				rope.tube(rp, rr, 6, Color(0.42, 0.33, 0.22), false)
 				for k in 4:
 					var t := (k + 0.5) / 4.0
-					var p := p0.lerp(p1, t) + Vector3(0, -4.0 * t * (1.0 - t) * 0.25 - 0.38, 0)
+					var hang := _catenary(p0, p1, sag, t)
+					# each lantern hangs on a short cord from a wire hook
+					var cord_len := 0.12 + 0.03 * float(k % 2)
+					var p := hang + Vector3(0, -cord_len - 0.19, 0)
+					rope.tube(PackedVector3Array([hang + Vector3(0, 0.012, 0), hang - Vector3(0, cord_len, 0)]), PackedFloat32Array([0.0035, 0.0035]), 4, Color(0.08, 0.07, 0.06), false)
+					iron.cylinder(Transform3D(Basis(), hang - Vector3(0, cord_len + 0.012, 0)), 0.012, 0.012, 0.012, 6, Color(0.1, 0.1, 0.1))
 					xforms.append(Transform3D(rx.basis.rotated(Vector3.UP, rng.randf_range(-0.2, 0.2)).scaled(Vector3.ONE * 0.62), p))
-					var c := Color(1.0, 0.72, 0.78) if (k + i) % 2 == 0 else Color(1.0, 0.93, 0.82)
+					var c := Color(1.0, 0.5, 0.6) if (k + i) % 2 == 0 else Color(1.0, 0.78, 0.52)
 					colors.append(c)
 					if light_i % 4 == 0:
 						var l := OmniLight3D.new()
@@ -243,7 +259,12 @@ func _hanami_lanterns() -> void:
 						l.position = p
 						node.add_child(l)
 					light_i += 1
-	posts.to_instance(node, Mats.surface("vertex_paint", {"pattern": 1, "pattern_size": 0.05, "roughness": 0.8}), "LanternPosts")
+	posts.to_instance(node, Mats.surface("wood_dark", {"snow_threshold": 0.7}), "LanternPosts")
+	footing.to_instance(node, Mats.surface("concrete"), "LanternFootings")
+	iron.to_instance(node, Mats.surface("metal_dark", {"snow_threshold": 0.65}), "LanternIron", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	var rmi := rope.to_instance(node, Mats.surface("vertex_paint", {"roughness": 0.9, "snow_threshold": 0.6}), "LanternRope", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	if rmi:
+		rmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -255,9 +276,38 @@ func _hanami_lanterns() -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "HanamiLanternsMM"
 	mmi.multimesh = mm
-	mmi.material_override = Props.lantern_material("bonbori", 3.2)
+	mmi.material_override = Props.lantern_material("bonbori", 1.25)
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.add_child(mmi)
+
+## Point on a hanging rope between a and b (parameter t), sagging `sag` m.
+func _catenary(a: Vector3, b: Vector3, sag: float, t: float) -> Vector3:
+	# cosh-shaped sag, normalised so the midpoint drops exactly `sag`
+	var c := 2.2
+	var u := (t - 0.5) * 2.0
+	var drop := sag * (cosh(c) - cosh(c * u)) / (cosh(c) - 1.0)
+	return a.lerp(b, t) - Vector3(0, drop, 0)
+
+## Timber hanami post: concrete footing, octagonal tapered cedar shaft with two
+## iron bands, a small pitched cap, a short cross-arm and eye bolts for the rope.
+func _hanami_post(base: Vector3, b: Basis, posts: MB, footing: MB, iron: MB, rope: MB) -> void:
+	var tint := Color(0.42, 0.3, 0.2).lerp(Color(0.34, 0.24, 0.16), rng.randf())
+	footing.cylinder(Transform3D(Basis(), base - Vector3(0, 0.05, 0)), 0.16, 0.13, 0.24, 8, Color(0.8, 0.8, 0.78))
+	var shaft := Transform3D(b.rotated(Vector3.UP, PI / 8.0), base + Vector3(0, 0.15, 0))
+	posts.cylinder(shaft, 0.068, 0.058, 3.0, 8, tint)
+	# pitched cap (kasagi) keeps rain out of the end grain
+	posts.cylinder(Transform3D(b.rotated(Vector3.UP, PI / 4.0), base + Vector3(0, 3.15, 0)), 0.1, 0.1, 0.03, 4, tint * 0.8)
+	posts.cylinder(Transform3D(b.rotated(Vector3.UP, PI / 4.0), base + Vector3(0, 3.18, 0)), 0.1, 0.005, 0.08, 4, tint * 0.8)
+	for y: float in [0.45, 2.85]:
+		iron.cylinder(Transform3D(Basis(), base + Vector3(0, y, 0)), 0.071 - y * 0.003, 0.071 - y * 0.003, 0.035, 10, Color(0.12, 0.12, 0.12))
+	# cross-arm along the rope line, with a brace
+	var ax := b.x.normalized()
+	posts.box(Transform3D(b, base + Vector3(0, 3.0, 0)), Vector3(0.62, 0.07, 0.06), tint * 0.9)
+	posts.tube(PackedVector3Array([base + Vector3(0, 2.62, 0), base + ax * 0.22 + Vector3(0, 2.96, 0)]), PackedFloat32Array([0.018, 0.016]), 5, tint * 0.9, false)
+	posts.tube(PackedVector3Array([base + Vector3(0, 2.62, 0), base - ax * 0.22 + Vector3(0, 2.96, 0)]), PackedFloat32Array([0.018, 0.016]), 5, tint * 0.9, false)
+	# rope wrapped round the post head
+	rope.cylinder(Transform3D(Basis(), base + Vector3(0, 2.97, 0)), 0.064, 0.064, 0.05, 10, Color(0.42, 0.33, 0.22))
+	iron.cylinder(Transform3D(Basis(), base + Vector3(0, 3.035, 0)), 0.012, 0.012, 0.03, 6, Color(0.1, 0.1, 0.1))
 
 func _entrance_lanterns(town: Node3D) -> void:
 	if town == null or not town.has_meta("lantern_spots"):

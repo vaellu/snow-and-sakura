@@ -226,6 +226,9 @@ func verify_shot_overrides(_shots: Array) -> Array:
 		shots.append({"name": "14_tree_trunk", "pos": tb + Vector3(0, 1.4, 0) + L.track_dir() * 3.2 + L.track_normal() * signf(L.rail_s(tb)) * 1.5, "look": tb + Vector3(0, 2.6, 0)})
 		shots.append({"name": "17_tree_roots", "pos": tb + Vector3(0, 1.25, 0) + L.track_dir() * 2.2 + L.track_normal() * signf(L.rail_s(tb)) * 1.0, "look": tb + Vector3(0, 0.45, 0)})
 		shots.append({"name": "15_tree_crown", "pos": tb + Vector3(0, 1.6, 0) + L.track_dir() * 1.6, "look": tb + Vector3(0, 6.5, 0) - L.track_normal() * signf(L.rail_s(tb)) * 2.0})
+	shots.append({"name": "18_alley_sidewalk", "pos": L.rail_to_world(L.rail_x_at_world_x(5.6, 14.0), 14.0, 1.75), "look": L.rail_to_world(L.rail_x_at_world_x(7.2, 9.0), 9.0, 0.1)})
+	shots.append({"name": "19_store_row", "pos": Vector3(-43.0, 1.7, 6.2), "look": Vector3(-44.83, 3.0, 12.94)})
+	shots.append({"name": "20_hanami_post", "pos": L.rail_to_world(-22.2, 6.0, 1.7), "look": L.rail_to_world(-19.4, 8.4, 2.5)})
 	shots.append({"name": "16_window_close", "pos": L.rail_to_world(-21.0, -11.2, 2.6), "look": L.rail_to_world(-23.0, -13.4, 3.9)})
 	return shots
 

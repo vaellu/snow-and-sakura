@@ -60,17 +60,28 @@ static func lantern_mesh() -> ArrayMesh:
 	if _lantern_mesh:
 		return _lantern_mesh
 	var mb := MB.new()
+	# chōchin: a swollen washi body between lacquered rims (hiro) with a lip,
+	# and a small hanging loop on top
 	var prof := PackedVector2Array()
 	var h := 0.6
-	for i in 15:
-		var t := float(i) / 14.0
-		var y := -h * 0.5 + t * h
-		var r := 0.23 * pow(sin(t * PI), 0.8)
-		r = maxf(r, 0.11 if (t < 0.08 or t > 0.92) else 0.0)
+	var y0 := -h * 0.5
+	prof.append(Vector2(0.0, y0))
+	prof.append(Vector2(0.115, y0))
+	prof.append(Vector2(0.128, y0 + 0.012))
+	prof.append(Vector2(0.128, y0 + 0.034))
+	prof.append(Vector2(0.112, y0 + 0.042))
+	for i in 21:
+		var t := 0.08 + 0.84 * float(i) / 20.0
+		var y := y0 + t * h
+		var r := maxf(0.112, 0.232 * pow(sin(t * PI), 0.75))
 		prof.append(Vector2(r, y))
-	prof.insert(0, Vector2(0.0, -h * 0.5))
-	prof.append(Vector2(0.0, h * 0.5))
-	mb.lathe(Transform3D.IDENTITY, prof, 18)
+	prof.append(Vector2(0.112, -y0 - 0.042))
+	prof.append(Vector2(0.128, -y0 - 0.034))
+	prof.append(Vector2(0.128, -y0 - 0.012))
+	prof.append(Vector2(0.115, -y0))
+	prof.append(Vector2(0.0, -y0))
+	mb.lathe(Transform3D.IDENTITY, prof, 24)
+	mb.tube(PackedVector3Array([Vector3(-0.03, -y0, 0), Vector3(-0.02, -y0 + 0.03, 0), Vector3(0.02, -y0 + 0.03, 0), Vector3(0.03, -y0, 0)]), PackedFloat32Array([0.005, 0.005, 0.005, 0.005]), 4, Color(0.05, 0.05, 0.05), false)
 	_lantern_mesh = mb.commit()
 	return _lantern_mesh
 

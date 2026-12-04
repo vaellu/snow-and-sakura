@@ -388,6 +388,7 @@ func _back_rows() -> void:
 # Per-building helpers
 # ==========================================================================
 func _begin(xf: Transform3D, kind: String) -> void:
+	MB.layer_xform = xf
 	_b = Node3D.new()
 	_b.name = "%s_%d" % [kind, building_count]
 	_b.transform = xf
@@ -402,6 +403,7 @@ func _m(mat: String) -> MB:
 	return _mbs[mat]
 
 func _end(w: float, d: float, h: float, collide := true) -> void:
+	MB.layer_xform = Transform3D.IDENTITY
 	for mat: String in _mbs:
 		var mb: MB = _mbs[mat]
 		if mb.is_empty():
@@ -682,10 +684,25 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 			_m("@vertex_paint|0.6").box(Transform3D(Basis(Vector3.RIGHT, 0.35), Vector3(0, 2.95, 0.55)), Vector3(w - 0.3, 0.04, 1.2), awn)
 			_m("snow").box(Transform3D(Basis(Vector3.RIGHT, 0.35), Vector3(0, 3.0, 0.52)), Vector3(w - 0.5, 0.06, 1.0), Color.WHITE, true)
 	elif detailed:
-		_m("metal_shutter").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.3, 0.1, -0.08), Vector3(w * 0.5 - 0.3, 2.75, -0.02))
-		_m("metal_dark").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.25, 2.75, -0.1), Vector3(w * 0.5 - 0.25, 3.0, 0.08))
+		# closed for the night, but still a shopfront: dim display window with
+		# its shelves visible, the shutter rolled up into its box, a door frame
+		var dim := Color(1.0, 0.9, 0.75) * rng.randf_range(0.16, 0.26)
+		_window(Vector3(0, 1.4, -0.05), w - 0.6, 2.6, dim, 0.6)
+		_m("metal_dark").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.25, 2.72, -0.1), Vector3(w * 0.5 - 0.25, 2.98, 0.1))
+		_m("metal_shutter").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.3, 2.55, -0.06), Vector3(w * 0.5 - 0.3, 2.72, -0.03))
+		for gx: float in [-w * 0.5 + 0.3, w * 0.5 - 0.3]:
+			_m("metal_dark").box_minmax(Transform3D.IDENTITY, Vector3(gx - 0.035, 0.1, -0.09), Vector3(gx + 0.035, 2.72, 0.0))
 	else:
-		_window(Vector3(0, 1.4, -0.05), w - 0.6, 2.6, _light_color(), 0.6 if rng.randf() < 0.5 else 0.05)
+		# every ground floor reads as a shop: lit, or dimmed after hours, but
+		# never a black slab (the old dark-glass / unlit variants looked shut)
+		var glc := _light_color()
+		var after_hours := rng.randf() >= 0.5
+		if glc.r + glc.g + glc.b < 0.3 or after_hours:
+			glc = Color(1.0, 0.9, 0.75) * rng.randf_range(0.16, 0.28)
+		_window(Vector3(0, 1.4, -0.05), w - 0.6, 2.6, glc, 0.6)
+		_m("metal_dark").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.25, 2.72, -0.1), Vector3(w * 0.5 - 0.25, 2.98, 0.1))
+		for gx: float in [-w * 0.5 + 0.3, w * 0.5 - 0.3]:
+			_m("metal_dark").box_minmax(Transform3D.IDENTITY, Vector3(gx - 0.035, 0.1, -0.09), Vector3(gx + 0.035, 2.72, 0.0))
 	# illuminated sign band with lettering
 	var band_y := 3.05
 	var sign_mat_key := "@vertex_paint"

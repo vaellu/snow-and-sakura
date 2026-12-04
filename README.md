@@ -203,6 +203,11 @@ Each surface also gets layered noise detail:
   * Snow banks collide on physics layer 2 only. Fallen petals and particles land on them, but the player can't snag on them.
   * The player also has a step-up solver for anything left: it probes ahead and searches lifts from 0.06 m up to 0.35 m.
 
+### Ground transitions
+* Where a paved alley meets the raised sidewalk near the crossing, the paving starts flush with the sidewalk top and eases down to alley level over about 2.2 m. There is no kerb face and no step.
+* The crossing's snow embankment tucks under the alley paving and melts into the ground at its ends, instead of lying on top as a sheet with a hard edge.
+* Snow banks taper over up to 1.4 m at both ends, so they slump out instead of stopping in a vertical wall.
+
 ### Clipping prevention
 `scripts/proc/occupancy.gd` is a shared footprint registry. Each of these claims a vertical cylinder when it's placed:
 * poles, catenary masts, crossing posts and gate machines;
@@ -226,6 +231,7 @@ Air-conditioner units now hang on brackets under the sills instead of beside the
 Coplanar faces of different parts (a trim board flush on a wall, a snow cap on a parapet, neighbouring houses' corner posts, the boundary-wall runs at the corners) used to share one depth, and their textures flickered as the camera moved. Three things now prevent it:
 * **Depth layering in the mesh builder.** Every box is inflated by a sub-2 mm amount, and the thinner the part, the more it is inflated. Detail always wins over the surface it sits on, and two boxes never end up at the same depth.
 * **Targeted fixes** where parts were flush by construction: the machiya plinth, the beam and the door lintel; corner posts staggered between neighbours; boundary-wall runs that stop short and are offset at the corners.
+* **Deterministic de-confliction.** Before a box takes its depth layer, it checks a world-space registry of the planes already placed, covering neighbouring buildings too. If it would coincide with an overlapping face, it steps to the next free level. Adding or removing geometry no longer shifts the layering into new collisions.
 * **An automated audit.** In `--verify` (or `--zfight`, which also lists any pairs it finds), every box and quad face is registered in world space. Same-facing faces less than 0.01 mm apart whose rectangles overlap by more than 5 cm² are reported, and the QC fails unless the count is **0**.
 
 ### Texture detail
@@ -269,6 +275,15 @@ Interiors use hinoki panelling and *juraku* clay plaster.
 * Seven levels of branching, and bark with fine, irregular Somei Yoshino lenticels.
 * **Trunk and roots are one surface.** Below knee height the trunk continues as a lofted root flare. It starts from the trunk's exact first ring (same centre, frame, radius, 24 segments and normals) and swells into 4–6 buttress lobes. The lobes narrow into root ridges that run along the ground and sink under a low snow mound. Bark UVs continue across the joint, so there is no seam.
 * Steam over the ramen bowls rises as thin wisps rather than round puffs.
+
+### Storefronts
+Every concrete store's ground floor reads as a shop. Lit stores show their interior-mapped display; stores closed for the night keep a dimly lit display with the shutter rolled up into its box. The old full-height shutters and black-glass fronts looked like dead buildings and are gone.
+
+### Hanami lanterns
+* **Posts:** each timber post has a concrete footing, a tapered octagonal cedar shaft with two iron bands, a pitched cap, a braced cross-arm, a rope wrap and an eye bolt.
+* **Rope:** hemp rope hangs between the posts in a true catenary.
+* **Lanterns:** each chōchin hangs on its own cord from a wire hook. It has a swollen washi body between lacquered rims with a lip, plus a hanging loop.
+* **Paper shader:** the paper glows strongest face-on and warmer at the silhouette, with deeper rib shadows, so it no longer blows out to flat white.
 
 ### People
 The flat 2D silhouettes in the shop windows and train windows are gone. Without real character assets, procedurally generated people wouldn't look realistic, so the scene is unpeopled. The train windows show grab rails and hanging strap handles instead.
@@ -357,19 +372,20 @@ The sources themselves were rebuilt:
 
 `--verify` runs the build with full rendering and does the following:
 1. waits for SDFGI and the probes to converge;
-2. places a camera at **17 fixed shots**:
+2. places a camera at **20 fixed shots**:
    * the main crossing, a sidewalk snow-transition close-up, the parallel side road and a building-to-building junction;
    * the izakaya interior and the train passing with the gates down;
    * the road and rail tunnel portals in the boundary wall;
    * the shop front, both of its sides, an aerial view and the view from its door;
    * a sakura trunk, its roots and its crown;
    * a snowy window close-up;
+   * the alley/sidewalk junction, a back-row store and a hanami lantern post;
 3. saves PNGs plus draw-call, primitive and VRAM statistics to `./verify/` (next to the `.exe` when exported);
 4. runs the **navigation QC** (PASS/FAIL):
    * **Traversal.** The real player controller walks 3 routes, about 225 m in total. The routes go road → kerb → sidewalk, over the crossing deck and rails, along a zebra crossing into the alley, along both alleys, and over the izakaya threshold to the counter. A stall is any run of 10+ frames with under 35 % of the expected progress. Any stall or timed-out leg fails the test.
    * **Facade gaps.** About 1,600 rays are cast from the walkable street into every building row. Any ray that passes the facade line unobstructed is reported as an open gap.
    * **Clip audit.** Every registered footprint is checked against every other (214 footprints, 0 overlapping pairs). Every free-standing prop is also physics-queried against buildings, fences, poles, machines and walls (142 props, 0 intersecting).
-   * **Z-fight audit.** 42,148 box and quad faces are checked for coplanar overlaps: 0 pairs.
+   * **Z-fight audit.** 43,278 box and quad faces are checked for coplanar overlaps: 0 pairs.
 5. exits cleanly.
 
 Extra QC flags:

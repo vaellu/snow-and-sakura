@@ -16,12 +16,16 @@ void vertex() {
 
 void fragment() {
 	float y = v_opos.y / height + 0.5;
-	float cap = step(y, 0.07) + step(0.93, y);
+	float cap = clamp(1.0 - smoothstep(0.066, 0.074, y) + smoothstep(0.926, 0.934, y), 0.0, 1.0);
 	float ribs = smoothstep(0.75, 1.0, abs(sin(y * 3.14159 * 18.0)));
 	float d = texture(detail_tex, v_opos.xz * 2.0 + vec2(v_opos.y)).r;
 	float center = sin(clamp(y, 0.0, 1.0) * 3.14159);
 	vec3 paper = COLOR.rgb;
-	vec3 e = paper * glow * (0.55 + 0.45 * center) * (1.0 - ribs * 0.35) * (0.9 + 0.2 * d);
+	// lit from inside: the body glows most where we look through it face-on,
+	// the silhouette (grazing, more paper layers) reads darker and warmer
+	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	vec3 warm = mix(paper * vec3(1.0, 0.78, 0.6), paper, pow(facing, 0.7));
+	vec3 e = warm * glow * (0.45 + 0.55 * center) * mix(0.55, 1.0, pow(facing, 0.6)) * (1.0 - ribs * 0.45) * (0.9 + 0.2 * d);
 	ALBEDO = mix(paper * 0.6, vec3(0.02), cap);
 	EMISSION = e * (1.0 - cap);
 	ROUGHNESS = mix(0.8, 0.25, cap);
