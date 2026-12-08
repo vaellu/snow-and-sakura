@@ -539,6 +539,7 @@ static func build(root: Node3D) -> Dictionary:
 	var ccb := StaticBody3D.new()
 	b.add_child(ccb)
 	Terrain.add_box_collider(ccb, Transform3D(Basis(), Vector3(WIN_X1 + 0.58, 0.45, 0.53)), Vector3(0.95, 0.9, 0.75))
+	var plume_sources := _exhaust(m, wall_h, kz)
 	t.call("_end", W, D, wall_h, false)
 
 	# ---------------- light spill + probes ----------------
@@ -553,4 +554,81 @@ static func build(root: Node3D) -> Dictionary:
 	b.add_child(spill)
 	Atmosphere.add_reflection_probe(b, Vector3(0.4, 1.5, -D * 0.5), Vector3(W - 0.3, 2.9, D - 0.3), true, 0.7)
 
-	return {"node": b, "steam_points": steam_points, "door": door}
+	# vapour sources (world space) for the weather builder's plumes
+	b.set_meta("plume_sources", plume_sources)
+	return {"node": b, "steam_points": steam_points, "door": door, "plume_sources": plume_sources}
+
+## Kitchen ventilation: a galvanised spiral-duct exhaust stack rising through
+## the rear roof slope above the range (flashing boot, joint bands, clamp band
+## with three stays, Chinese-hat rain cap on straps) and a small stainless
+## extractor-fan weather hood on the west gable wall above the annex roof.
+## Returns world-space vapour sources: the stack outlet, the fan outlet and
+## the two pots on the range.
+static func _exhaust(m: Callable, wall_h: float, kz: float) -> Array[Dictionary]:
+	var pitch: float = TownScript.ROOF_PITCH
+	var tp := tan(pitch)
+	var ridge_y := wall_h + D * 0.5 * tp
+	var galv: MB = m.call("metal_galv")
+	var snow: MB = m.call("snow")
+	var xf := world_xform()
+	# ---- exhaust stack, 2.2 m behind the ridge, above the hood duct
+	var dx := 0.05
+	var back := 2.2
+	var dz := -D * 0.5 - back
+	var mid := ridge_y - back * tp + 0.06          # roof slab mid-plane at the duct
+	var snow_top := mid + 0.17 / cos(pitch)
+	var r := 0.16
+	var top := ridge_y + 1.05
+	var dark := Color(0.62, 0.62, 0.64)
+	galv.cylinder(Transform3D(Basis(), Vector3(dx, mid - 0.1, dz)), r, r, top - mid + 0.1, 18, Color.WHITE, false, false)
+	# soot-darkened lip and the inside of the outlet
+	galv.cylinder(Transform3D(Basis(), Vector3(dx, top - 0.12, dz)), r + 0.004, r + 0.004, 0.12, 18, dark, false, false)
+	galv.cylinder(Transform3D(Basis(), Vector3(dx, top - 0.25, dz)), r - 0.01, r - 0.01, 0.24, 18, Color(0.08, 0.08, 0.08), true, false)
+	# flashing boot sealed into the snow-covered kawara + storm collar
+	galv.cylinder(Transform3D(Basis(), Vector3(dx, mid - 0.18, dz)), 0.38, r + 0.03, snow_top - mid + 0.4, 18)
+	galv.cylinder(Transform3D(Basis(), Vector3(dx, snow_top + 0.16, dz)), r + 0.045, r + 0.045, 0.05, 18, dark)
+	snow.cylinder(Transform3D(Basis(), Vector3(dx, snow_top + 0.2, dz)), r + 0.05, r + 0.02, 0.035, 18)
+	# spiral-duct joint bands
+	var jy := snow_top + 0.75
+	while jy < top - 0.3:
+		galv.cylinder(Transform3D(Basis(), Vector3(dx, jy, dz)), r + 0.012, r + 0.012, 0.05, 18, Color(0.9, 0.9, 0.92))
+		jy += 0.7
+	# clamp band with three stays down to the roof (two across, one uphill)
+	var cy := ridge_y + 0.15
+	galv.cylinder(Transform3D(Basis(), Vector3(dx, cy, dz)), r + 0.02, r + 0.02, 0.07, 18, dark)
+	for st: Vector3 in [Vector3(-1.0, 0, 0), Vector3(1.0, 0, 0), Vector3(0, 0, 1.0)]:
+		var foot_z := dz + st.z * 1.0
+		var foot := Vector3(dx + st.x * 1.0, ridge_y - (-D * 0.5 - foot_z) * tp + 0.06 + 0.15, foot_z)
+		var hand := Vector3(dx, cy + 0.035, dz) + st * (r + 0.02)
+		galv.cylinder_between(hand, foot, 0.012, 0.012, 6, dark)
+		galv.cylinder_between(foot - Vector3(0, 0.06, 0), foot + Vector3(0, 0.02, 0), 0.04, 0.04, 8, dark)
+	# Chinese-hat rain cap on four straps
+	var cap_y := top + 0.13
+	for k in 4:
+		var a := TAU * (float(k) + 0.5) / 4.0
+		var d := Vector3(cos(a), 0, sin(a))
+		galv.cylinder_between(Vector3(dx, top - 0.14, dz) + d * (r + 0.006), Vector3(dx, cap_y + 0.02, dz) + d * 0.27, 0.008, 0.008, 4, dark)
+	galv.cylinder(Transform3D(Basis(), Vector3(dx, cap_y - 0.07, dz)), 0.05, 0.36, 0.07, 18, dark, false, false)
+	galv.cylinder(Transform3D(Basis(), Vector3(dx, cap_y, dz)), 0.36, 0.03, 0.2, 18, Color.WHITE, true, false)
+	snow.cylinder(Transform3D(Basis(), Vector3(dx, cap_y + 0.035, dz)), 0.31, 0.03, 0.19, 18)
+	# ---- extractor-fan weather hood on the west gable above the annex roof
+	var fx := -W * 0.5
+	var fy := 3.8
+	var fz := -6.7
+	galv.box_minmax(Transform3D.IDENTITY, Vector3(fx - 0.03, fy - 0.21, fz - 0.21), Vector3(fx + 0.012, fy + 0.21, fz + 0.21), Color(0.85, 0.86, 0.88))
+	galv.box_minmax(Transform3D.IDENTITY, Vector3(fx - 0.2, fy - 0.13, fz - 0.165), Vector3(fx - 0.022, fy + 0.15, fz + 0.165), Color(0.95, 0.95, 0.97))
+	# sloped drip cap so snow slides off
+	galv.box(Transform3D(Basis(Vector3.FORWARD, -0.35), Vector3(fx - 0.105, fy + 0.175, fz)), Vector3(0.24, 0.018, 0.36), Color(0.95, 0.95, 0.97))
+	snow.box(Transform3D(Basis(Vector3.FORWARD, -0.35), Vector3(fx - 0.1, fy + 0.2, fz)), Vector3(0.2, 0.03, 0.31))
+	# louvres on the outer face
+	var ly := fy - 0.09
+	while ly < fy + 0.12:
+		galv.box(Transform3D(Basis(Vector3.FORWARD, 0.5), Vector3(fx - 0.205, ly, fz)), Vector3(0.035, 0.012, 0.3), Color(0.35, 0.36, 0.38))
+		ly += 0.045
+	var out: Array[Dictionary] = []
+	out.append({"kind": "stack", "pos": xf * Vector3(dx, top + 0.02, dz), "width": r * 1.6})
+	out.append({"kind": "fan", "pos": xf * Vector3(fx - 0.21, fy - 0.12, fz), "push": xf.basis * Vector3(-0.4, 0, 0)})
+	# pots on the range: the stock pot and the noodle boiler under the hood
+	out.append({"kind": "stove", "pos": xf * Vector3(-0.75, 1.53, kz + 0.36), "width": 0.16})
+	out.append({"kind": "stove", "pos": xf * Vector3(0.06, 1.4, kz + 0.36), "width": 0.2})
+	return out
