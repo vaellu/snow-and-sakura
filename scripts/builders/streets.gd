@@ -11,8 +11,10 @@ const Terrain := preload("res://scripts/builders/terrain.gd")
 const Props := preload("res://scripts/builders/props.gd")
 const STRIPES := preload("res://shaders/stripes.gdshader")
 const Lighting := preload("res://scripts/proc/lighting.gd")
+const Izakaya := preload("res://scripts/builders/izakaya.gd")
 
 const POLE_H := 10.5
+const XFMR_Y := 7.3      # transformer tank bottom above the pole base
 
 var root: Node3D
 var node: Node3D
@@ -22,7 +24,10 @@ var ceramic := MB.new()
 var guards := MB.new()
 var wires := MB.new()
 var lamps := MB.new()
+var tank := MB.new()
+var leads := MB.new()
 var bolt_xforms: Array[Transform3D] = []
+var pole_lines: Array = []
 var rng := RandomNumberGenerator.new()
 var pole_body: StaticBody3D
 var lamp_count := 0
@@ -45,40 +50,100 @@ func build_streets(root_node: Node3D) -> Node3D:
 
 func add_entrance_lanterns(town: Node3D) -> void:
 	_entrance_lanterns(town)
+	_late_transformers(town)
+
+## Pole radius at height h above its base (tapered spun-concrete pole).
+static func pole_r(h: float) -> float:
+	return 0.17 - 0.05 * h / POLE_H
+
+## Flat steel strap (arm tie) from a to b, `w` wide across `wdir`, `t` thick.
+func _strap(mb: MB, a: Vector3, b: Vector3, w: float, t: float, wdir: Vector3) -> void:
+	var y := (b - a).normalized()
+	var x := (wdir - y * wdir.dot(y)).normalized()
+	var z := x.cross(y).normalized()
+	mb.box(Transform3D(Basis(x, y, z), (a + b) * 0.5), Vector3(w, a.distance_to(b), t))
+
+## Clamp band round the pole at height h (and a bolt lug sticking out on `side`).
+func _band(c: Vector3, h: float, side: Vector3) -> void:
+	var r := pole_r(h) + 0.01
+	hardware.cylinder(Transform3D(Basis(), c + Vector3(0, -0.025, 0)), r, r, 0.05, 14, Color.WHITE, false, false)
+	hardware.box(Transform3D(Basis.looking_at(side, Vector3.UP), c + side * (r + 0.02)), Vector3(0.05, 0.05, 0.05))
+
+## Porcelain pin insulator (two sheds and a wire groove) standing on `base`;
+## returns the centre of the conductor lying in its top groove.
+func _pin_insulator(base: Vector3, s: float) -> Vector3:
+	hardware.cylinder(Transform3D(Basis(), base), 0.014 * s, 0.012 * s, 0.05 * s, 6)
+	var prof := PackedVector2Array([Vector2(0.02, 0.035), Vector2(0.07, 0.066), Vector2(0.072, 0.074),
+		Vector2(0.04, 0.083), Vector2(0.034, 0.1), Vector2(0.06, 0.114), Vector2(0.062, 0.12),
+		Vector2(0.034, 0.128), Vector2(0.031, 0.146), Vector2(0.042, 0.152), Vector2(0.042, 0.158),
+		Vector2(0.03, 0.161), Vector2(0.03, 0.168), Vector2(0.02, 0.176), Vector2(0.0, 0.178)])
+	for i in prof.size():
+		prof[i] *= s
+	ceramic.lathe(Transform3D(Basis(), base), prof, 10)
+	return base + Vector3(0, 0.172 * s, 0)
+
+## Porcelain bushing with sheds, standing on `base` along `up`; returns its terminal top.
+func _bushing(base: Vector3, up: Vector3, h: float) -> Vector3:
+	var y := up.normalized()
+	var x := y.cross(Vector3.FORWARD if absf(y.z) < 0.9 else Vector3.RIGHT).normalized()
+	var b := Basis(x, y, x.cross(y).normalized())
+	var prof := PackedVector2Array([Vector2(0.028, 0.0)])
+	var n := 3
+	for k in n:
+		var y0 := h * (0.1 + 0.8 * float(k) / n)
+		prof.append(Vector2(0.026, y0))
+		prof.append(Vector2(0.05, y0 + h * 0.06))
+		prof.append(Vector2(0.026, y0 + h * 0.12))
+	prof.append(Vector2(0.02, h))
+	prof.append(Vector2(0.0, h + 0.004))
+	ceramic.lathe(Transform3D(b, base), prof, 10)
+	hardware.cylinder(Transform3D(b, base + y * h), 0.01, 0.008, 0.04, 6)
+	return base + y * (h + 0.04)
 
 # --------------------------------------------------------------------------
 func _pole(base: Vector3, line_dir: Vector3, street_dir: Vector3, transformer := false,
 		lamp_h := 0.0) -> Dictionary:
-	var y0 := base.y
-	poles.cylinder(Transform3D(Basis(), base), 0.17, 0.12, POLE_H, 12)
-	guards.cylinder(Transform3D(Basis(), base + Vector3(0, 0.0, 0)), 0.185, 0.18, 1.9, 12)
+	poles.cylinder(Transform3D(Basis(), base), 0.17, 0.12, POLE_H, 14)
+	poles.cylinder(Transform3D(Basis(), base + Vector3(0, POLE_H, 0)), 0.122, 0.045, 0.08, 14)
+	guards.cylinder(Transform3D(Basis(), base + Vector3(0, 0.0, 0)), 0.185, 0.18, 1.9, 14)
 	var cross := line_dir.cross(Vector3.UP).normalized()
+	# the poles stand half a metre off the facades, so the arms are hung
+	# asymmetrically: a short stub on the building side, the long end out
+	# over the street, where the conductors run
+	var sdir := street_dir.normalized()
+	var arm_b := Basis(sdir, Vector3.UP, sdir.cross(Vector3.UP))
 	var tips: Array[Vector3] = []
 	for k in 2:
-		var ah := y0 + POLE_H - 0.5 - k * 0.75
-		var c := base + Vector3(0, ah - y0, 0)
-		hardware.box(Transform3D(Basis(cross, Vector3.UP, line_dir), c), Vector3(1.9 - k * 0.4, 0.09, 0.09))
-		# braces
-		hardware.cylinder_between(c + cross * 0.6, c + Vector3(0, -0.45, 0), 0.015, 0.015, 4)
-		hardware.cylinder_between(c - cross * 0.6, c + Vector3(0, -0.45, 0), 0.015, 0.015, 4)
-		var offs := [-0.8, 0.0, 0.8] if k == 0 else [-0.55, 0.55]
+		var hh := POLE_H - 0.45 - k * 0.8
+		var c := base + Vector3(0, hh, 0)
+		var a0 := -0.28
+		var a1 := 1.5 if k == 0 else 1.15
+		var off := line_dir * (pole_r(hh) + 0.04)
+		var ac := c + off + sdir * (a0 + a1) * 0.5
+		hardware.box(Transform3D(arm_b, ac + Vector3(0, 0.036, 0) + line_dir * 0.0335), Vector3(a1 - a0, 0.007, 0.075))
+		hardware.box(Transform3D(arm_b, ac), Vector3(a1 - a0, 0.075, 0.007))
+		_band(c, hh, -line_dir)
+		for sd: float in [-1.0, 1.0]:
+			# bolts through the arm into the band
+			hardware.cylinder_between(c + off * 0.5 + sdir * sd * 0.07, c + off + line_dir * 0.03 + sdir * sd * 0.07, 0.009, 0.009, 6)
+		# flat arm ties: a long one under the street end, a short one inboard
+		var low := c + Vector3(0, -0.6, 0) + line_dir * (pole_r(hh - 0.6) + 0.015)
+		_strap(hardware, c + off + sdir * (a1 - 0.45) - Vector3(0, 0.03, 0) - line_dir * 0.006, low + sdir * 0.03, 0.032, 0.006, sdir)
+		_strap(hardware, c + off + sdir * (a0 + 0.06) - Vector3(0, 0.03, 0) - line_dir * 0.006, low - sdir * 0.03 + Vector3(0, 0.25, 0) + line_dir * 0.002, 0.032, 0.006, sdir)
+		_band(c + Vector3(0, -0.6, 0), hh - 0.6, -line_dir)
+		_band(c + Vector3(0, -0.35, 0), hh - 0.35, -line_dir)
+		var offs := [0.4, 0.88, 1.36] if k == 0 else [0.46, 0.98]
 		for o: float in offs:
-			var ip := c + cross * o + Vector3(0, 0.05, 0)
-			ceramic.cylinder(Transform3D(Basis(), ip), 0.06, 0.045, 0.16, 10)
-			ceramic.cylinder(Transform3D(Basis(), ip + Vector3(0, 0.05, 0)), 0.08, 0.08, 0.025, 10)
-			tips.append(ip + Vector3(0, 0.17, 0))
-	# telecom cable clamp
-	var tel := base + Vector3(0, 6.4, 0) + cross * 0.25
-	hardware.box(Transform3D(Basis(cross, Vector3.UP, line_dir), tel - cross * 0.12), Vector3(0.3, 0.08, 0.08))
-	tips.append(tel)
-	if transformer:
-		var tp := base + Vector3(0, 7.3, 0) - street_dir * 0.45
-		hardware.cylinder(Transform3D(Basis(), tp), 0.3, 0.3, 1.0, 14, Color.WHITE, true, true)
-		hardware.cylinder(Transform3D(Basis(), tp + Vector3(0, 1.0, 0)), 0.32, 0.25, 0.1, 14)
-		ceramic.cylinder(Transform3D(Basis(), tp + Vector3(0.12, 1.1, 0)), 0.04, 0.03, 0.2, 8)
-		ceramic.cylinder(Transform3D(Basis(), tp + Vector3(-0.12, 1.1, 0)), 0.04, 0.03, 0.2, 8)
-		hardware.cylinder_between(tp + Vector3(0.12, 1.3, 0), tips[0], 0.008, 0.008, 3)
-		hardware.cylinder_between(tp + Vector3(-0.12, 1.3, 0), tips[2], 0.008, 0.008, 3)
+			var ip := c + off + sdir * o + Vector3(0, 0.04, 0) + line_dir * 0.03
+			tips.append(_pin_insulator(ip, 1.0 if k == 0 else 0.8))
+	# telecom cable: suspension clamp on a short bracket toward the street
+	var tel_h := 6.4
+	var tb := base + Vector3(0, tel_h, 0)
+	_band(tb, tel_h, sdir)
+	var tel := tb + sdir * 0.34
+	_strap(hardware, tb + sdir * (pole_r(tel_h) + 0.01), tel - sdir * 0.02, 0.05, 0.008, line_dir)
+	hardware.box(Transform3D(arm_b, tel + Vector3(0, -0.01, 0)), Vector3(0.07, 0.07, 0.12))
+	tips.append(tel + Vector3(0, -0.035, 0))
 	# step bolts (instanced)
 	var h := 2.4
 	var side := 1.0
@@ -89,11 +154,167 @@ func _pole(base: Vector3, line_dir: Vector3, street_dir: Vector3, transformer :=
 		h += 0.45
 		side = -side
 	# name plate
-	hardware.box(Transform3D(Basis(cross, Vector3.UP, line_dir), base + Vector3(0, 2.6, 0) + street_dir * 0.17), Vector3(0.18, 0.4, 0.02), Color(0.9, 0.9, 0.85))
+	hardware.box(Transform3D(arm_b, base + Vector3(0, 2.6, 0) + sdir * (pole_r(2.6) + 0.012)), Vector3(0.02, 0.4, 0.18), Color(0.9, 0.9, 0.85))
 	if lamp_h > 0.0:
 		_streetlight(base, street_dir, lamp_h)
 	Terrain.add_box_collider(pole_body, Transform3D(Basis(), base + Vector3(0, 1.5, 0)), Vector3(0.34, 3.0, 0.34))
-	return {"tips": tips, "base": base}
+	var d := {"tips": tips, "base": base, "line_dir": line_dir, "cross": cross, "street_dir": sdir, "want_xfmr": transformer}
+	return d
+
+## Pole-mounted transformer on the side away from the crossarms: hanger
+## bands, finned tank, lid, HV bushings fed through drop-out fuse cutouts from
+## the HV conductors, LV bushings and a secondary lead to the LV arm.
+func _transformer(d: Dictionary) -> void:
+	var base: Vector3 = d["base"]
+	var line_dir: Vector3 = d["line_dir"]
+	var sdir: Vector3 = d["street_dir"]
+	var tips: Array[Vector3] = d["tips"]
+	var y0 := XFMR_Y
+	var th := 0.85
+	var rr := 0.26
+	var away := -line_dir
+	var tc := _xfmr_centre(d)
+	for hb: float in [y0 + 0.2, y0 + 0.65]:
+		_band(base + Vector3(0, hb, 0), hb, away)
+	# hanger channel between the bands and the tank
+	hardware.box(Transform3D(Basis(sdir, Vector3.UP, sdir.cross(Vector3.UP)), base + away * (pole_r(y0 + 0.4) + 0.045) + Vector3(0, y0 + 0.42, 0)),
+		Vector3(0.14, 0.62, 0.06))
+	tank.cylinder(Transform3D(Basis(), tc), rr, rr, th, 20, Color.WHITE, false, true)
+	tank.cylinder(Transform3D(Basis(), tc + Vector3(0, th, 0)), rr + 0.02, rr + 0.02, 0.035, 20)
+	tank.cylinder(Transform3D(Basis(), tc + Vector3(0, th + 0.035, 0)), rr + 0.01, rr * 0.55, 0.07, 20)
+	tank.cylinder(Transform3D(Basis(), tc + Vector3(0, -0.03, 0)), rr + 0.012, rr + 0.012, 0.04, 20, Color.WHITE, true, true)
+	# cooling fins round the side away from the pole
+	for k in 9:
+		var a := lerpf(-1.0, 1.0, float(k) / 8.0)
+		var fd := (away * cos(a) + sdir * sin(a)).normalized()
+		tank.box(Transform3D(Basis(fd.cross(Vector3.UP).normalized(), Vector3.UP, fd), tc + fd * (rr + 0.024) + Vector3(0, th * 0.48, 0)),
+			Vector3(0.008, th * 0.72, 0.05))
+	# lifting lugs on the lid rim
+	for sd: float in [-1.0, 1.0]:
+		var lp := tc + sdir.cross(Vector3.UP) * sd * (rr + 0.01) + Vector3(0, th + 0.035, 0)
+		tank.box(Transform3D(Basis(sdir, Vector3.UP, sdir.cross(Vector3.UP)), lp + Vector3(0, 0.03, 0)), Vector3(0.012, 0.06, 0.04))
+	# HV bushings on the lid, fed from two HV conductors via fuse cutouts
+	var cut_h := y0 + 1.5
+	var feeds := [[-0.1, 0.22, 0], [0.1, 0.62, 2]]
+	for f: Array in feeds:
+		var bt := _bushing(tc + Vector3(0, th + 0.07, 0) + sdir * float(f[0]), Vector3.UP, 0.15)
+		var cut := base + away * (pole_r(cut_h) + 0.17) + sdir * float(f[1]) + Vector3(0, cut_h, 0)
+		ceramic.cylinder(Transform3D(Basis(), cut - Vector3(0, 0.13, 0)), 0.03, 0.03, 0.26, 8)
+		hardware.cylinder(Transform3D(Basis(), cut + Vector3(0, 0.13, 0)), 0.018, 0.01, 0.05, 6)
+		hardware.cylinder(Transform3D(Basis(), cut - Vector3(0, 0.17, 0)), 0.01, 0.018, 0.04, 6)
+		# cutout bracket back to the pole
+		_strap(hardware, cut - away * 0.03, base + away * pole_r(cut_h) + Vector3(0, cut_h, 0) + sdir * 0.05, 0.04, 0.008, Vector3.UP)
+		var hv: Vector3 = tips[int(f[2])]
+		_lead(bt, cut - Vector3(0, 0.17, 0), 0.05)
+		_lead(cut + Vector3(0, 0.18, 0), hv - Vector3(0, 0.004, 0), 0.12)
+	_band(base + Vector3(0, cut_h, 0), cut_h, away)
+	# LV bushings on the street side of the tank and the secondary lead
+	var lv_dir := (away * 0.35 + sdir).normalized()
+	var lv_tops: Array[Vector3] = []
+	for k in 3:
+		var lb := tc + lv_dir * (rr - 0.01) + Vector3(0, th - 0.12, 0) + (lv_dir.cross(Vector3.UP)) * (float(k) - 1.0) * 0.08
+		lv_tops.append(_bushing(lb, lv_dir + Vector3(0, 0.6, 0), 0.07))
+	_lead(lv_tops[1], tips[4] - Vector3(0, 0.004, 0), 0.25, 0.012)
+
+func _xfmr_centre(d: Dictionary) -> Vector3:
+	var base: Vector3 = d["base"]
+	var line_dir: Vector3 = d["line_dir"]
+	return base - line_dir * (pole_r(XFMR_Y + 0.4) + 0.075 + 0.26) + Vector3(0, XFMR_Y, 0)
+
+## Distance from a point to a convex polygon outline (0 inside).
+static func _poly_dist(q: Vector2, poly: PackedVector2Array) -> float:
+	if Geometry2D.is_point_in_polygon(q, poly):
+		return 0.0
+	var best := INF
+	for i in poly.size():
+		var c := Geometry2D.get_closest_point_to_segment(q, poly[i], poly[(i + 1) % poly.size()])
+		best = minf(best, q.distance_to(c))
+	return best
+
+## Hang transformers on roughly every third pole, once the town exists: only
+## where the tank keeps clear of every building and its balconies.
+func _late_transformers(town: Node3D) -> void:
+	var fps: Array = []
+	if town and town.has_meta("footprints"):
+		fps = (town.get_meta("footprints") as Array).duplicate()
+	fps.append(Izakaya.footprint())
+	hardware = MB.new()
+	ceramic = MB.new()
+	tank = MB.new()
+	leads = MB.new()
+	var n := 0
+	var spots: Array[Vector3] = []
+	for line: Array in pole_lines:
+		var since := 2
+		for d: Dictionary in line:
+			since += 1
+			if since < 3:
+				continue
+			var c := _xfmr_centre(d)
+			var q := Vector2(c.x, c.z)
+			var clear := absf(c.x) < L.MAP_INNER - 1.0 and absf(c.z) < L.MAP_INNER - 1.0
+			for fp: PackedVector2Array in fps:
+				if _poly_dist(q, fp) < 0.36 + 1.05:
+					clear = false
+					break
+			if not clear:
+				continue
+			_transformer(d)
+			spots.append(d["base"])
+			since = 0
+			n += 1
+	hardware.to_instance(node, Mats.surface("metal_galv", {"snow_threshold": 0.6}), "TransformerHardware")
+	ceramic.to_instance(node, Mats.surface("ceramic_white", {"snow_amount": 1.0, "snow_threshold": 0.8}), "TransformerBushings", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_commit_tank()
+	node.set_meta("transformer_poles", spots)
+	print("[Streets] %d pole transformers" % n)
+
+## Insulated jumper / lead with a slight droop.
+func _lead(a: Vector3, b: Vector3, sag: float, r := 0.007) -> void:
+	var pts := PackedVector3Array()
+	var rad := PackedFloat32Array()
+	for k in 9:
+		var t := float(k) / 8.0
+		pts.append(a.lerp(b, t) - Vector3(0, 4.0 * t * (1.0 - t) * sag, 0))
+		rad.append(r)
+	leads.tube(pts, rad, 5, Color.WHITE, false)
+
+## Steel cable riser from the ground up the pole (underground feed where the
+## line stops short of the railway, or the transformer secondary), with stand-off
+## clamps, a weather head and the cable continuing up to the LV arm.
+func _riser(d: Dictionary) -> void:
+	var base: Vector3 = d["base"]
+	var line_dir: Vector3 = d["line_dir"]
+	var sdir: Vector3 = d["street_dir"]
+	var tips: Array[Vector3] = d["tips"]
+	var side := (-line_dir * 0.6 + sdir * 0.8).normalized()
+	var off := 0.185 + 0.032 + 0.006
+	var top := 3.6
+	hardware.cylinder(Transform3D(Basis(), base + side * off + Vector3(0, -0.05, 0)), 0.032, 0.032, top + 0.05, 10)
+	for hc: float in [2.3, 3.2]:
+		_band(base + Vector3(0, hc, 0), hc, side)
+		_strap(hardware, base + side * (pole_r(hc) + 0.012) + Vector3(0, hc, 0), base + side * (off - 0.03) + Vector3(0, hc, 0), 0.03, 0.006, Vector3.UP)
+	# weather head: a short gooseneck
+	var wh := base + side * off + Vector3(0, top, 0)
+	hardware.cylinder_between(wh, wh + Vector3(0, 0.08, 0) - side * 0.02, 0.034, 0.03, 10)
+	# cable up the pole, strapped every metre, into the LV arm
+	var pts := PackedVector3Array()
+	var rad := PackedFloat32Array()
+	var cside := (-line_dir + sdir).normalized()
+	pts.append(wh + Vector3(0, 0.06, 0) - side * 0.01)
+	var hh := top + 0.4
+	while hh < POLE_H - 1.6:
+		pts.append(base + cside * (pole_r(hh) + 0.02) + Vector3(0, hh, 0))
+		if fmod(hh, 1.0) < 0.5:
+			hardware.cylinder(Transform3D(Basis(), base + Vector3(0, hh - 0.02, 0)), pole_r(hh) + 0.006, pole_r(hh) + 0.006, 0.04, 14, Color.WHITE, false, false)
+		hh += 0.5
+	var end: Vector3 = tips[3] - Vector3(0, 0.004, 0)
+	var last := pts[pts.size() - 1]
+	pts.append(last.lerp(end, 0.5) + Vector3(0, 0.12, 0))
+	pts.append(end)
+	rad.resize(pts.size())
+	rad.fill(0.016)
+	leads.tube(pts, rad, 6, Color.WHITE, false)
 
 func _streetlight(base: Vector3, street_dir: Vector3, h: float) -> void:
 	var start := base + Vector3(0, h, 0)
@@ -121,12 +342,13 @@ func _streetlight(base: Vector3, street_dir: Vector3, h: float) -> void:
 	node.add_child(sl)
 	lamp_count += 1
 
-func _span(a: Vector3, b: Vector3, sag: float, radius: float, segs := 10) -> void:
+## Conductor hanging in a catenary between two attachment points.
+func _span(a: Vector3, b: Vector3, sag: float, radius: float, segs := 14) -> void:
 	var pts := PackedVector3Array()
 	var rad := PackedFloat32Array()
 	for k in segs + 1:
 		var t := float(k) / segs
-		pts.append(a.lerp(b, t) + Vector3(0, -4.0 * t * (1.0 - t) * sag, 0))
+		pts.append(_catenary(a, b, sag, t))
 		rad.append(radius)
 	wires.tube(pts, rad, 5, Color.WHITE, false)
 
@@ -139,8 +361,11 @@ func _connect(pa: Dictionary, pb: Dictionary) -> void:
 		_span(ta[i], tb[i], 0.012 * dist + rng.randf_range(0.05, 0.25), r)
 
 func _road_lines() -> void:
+	var lines: Array = []
 	for sx: float in [-1.0, 1.0]:
 		var line: Array[Dictionary] = []
+		lines.append(line)
+		pole_lines.append(line)
 		var z := -60.0 + (8.0 if sx > 0.0 else 0.0)
 		while z <= 58.0:
 			var p := Vector3(sx * (L.STREET_EDGE - 0.35), 0, z)
@@ -159,17 +384,28 @@ func _road_lines() -> void:
 		for i in line.size() - 1:
 			var za: float = (line[i]["base"] as Vector3).z
 			var zb: float = (line[i + 1]["base"] as Vector3).z
-			# don't string power lines across the railway (they go underground there)
+			# don't string power lines across the railway: they drop into
+			# risers and go underground there
 			if signf(L.rail_s(Vector3(0, 0, za))) != signf(L.rail_s(Vector3(0, 0, zb))):
+				_riser(line[i])
+				_riser(line[i + 1])
 				continue
 			_connect(line[i], line[i + 1])
-		# occasional cable across the road
-		if sx > 0.0:
+	# occasional telecom cable across the road, clamp to clamp between poles
+	var west: Array[Dictionary] = lines[0]
+	var east: Array[Dictionary] = lines[1]
+	for i in west.size():
+		if i % 2 != 0:
 			continue
-		for i in line.size():
-			if i % 2 == 0:
-				var a: Vector3 = (line[i]["tips"] as Array[Vector3])[5]
-				_span(a, Vector3(-a.x, a.y - 0.4, a.z + 1.5), 0.35, 0.02)
+		var a: Vector3 = (west[i]["tips"] as Array[Vector3])[5]
+		var best: Dictionary = {}
+		for d: Dictionary in east:
+			var bz: float = (d["base"] as Vector3).z
+			if absf(bz - a.z) < 14.0 and signf(L.rail_s(a)) == signf(L.rail_s(d["base"])):
+				if best.is_empty() or absf(bz - a.z) < absf((best["base"] as Vector3).z - a.z):
+					best = d
+		if not best.is_empty():
+			_span(a, (best["tips"] as Array[Vector3])[5], 0.35, 0.02)
 
 func _alley_lines() -> void:
 	var rx := L.rail_xform()
@@ -177,6 +413,7 @@ func _alley_lines() -> void:
 		var zr := zs * (L.ALLEY_Z + L.ALLEY_HALF + 0.22)
 		for dir: float in [-1.0, 1.0]:
 			var line: Array[Dictionary] = []
+			pole_lines.append(line)
 			var xr := dir * 12.0
 			while absf(xr) < 56.0:
 				var wp := rx * Vector3(xr, 0, zr)
@@ -190,10 +427,14 @@ func _alley_lines() -> void:
 				var line_dir := rx.basis.x
 				var street_dir := rx.basis.z * -zs
 				var d := _pole(wp + Vector3(0, 0.035, 0), line_dir, street_dir, line.size() % 3 == 2, 4.6)
+				if line.is_empty():
+					_riser(d)    # fed underground from the main road
 				line.append(d)
 				# service drops to the facades behind
 				for k in 2:
-					var tgt := rx * Vector3(xr + rng.randf_range(-4.0, 4.0), 5.2 + rng.randf_range(-0.4, 0.4), zs * (L.ROW_NEAR + 0.1))
+					# both drops lead off along +line, away from where transformers hang
+					var along := rng.randf_range(1.6, 2.6) if k == 0 else rng.randf_range(3.2, 4.6)
+					var tgt := rx * Vector3(xr + along, 5.2 + rng.randf_range(-0.4, 0.4), zs * (L.ROW_NEAR + 0.1))
 					_span((d["tips"] as Array[Vector3])[3 + (k % 2)], tgt, 0.25, 0.008, 6)
 				xr += dir * rng.randf_range(20.0, 26.0)
 			for i in line.size() - 1:
@@ -346,6 +587,13 @@ func _vending() -> void:
 	bins.to_instance(node, Mats.surface("vertex_paint", {"snow_threshold": 0.7}), "RecycleBins")
 
 # --------------------------------------------------------------------------
+func _commit_tank() -> void:
+	tank.to_instance(node, Mats.surface("metal_galv", {"albedo": Color(0.6, 0.62, 0.63), "albedo_b": Color(0.5, 0.52, 0.53),
+		"metallic": 0.35, "roughness": 0.45, "rust": 0.25, "snow_threshold": 0.7}), "PoleTransformers")
+	var lmi := leads.to_instance(node, Mats.surface("metal_dark", {"albedo": Color(0.05, 0.05, 0.055), "snow_threshold": 0.6, "metallic": 0.1, "roughness": 0.6}), "PoleLeads", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	if lmi:
+		lmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+
 func _commit() -> void:
 	poles.to_instance(node, Mats.surface("concrete", {"albedo": Color(0.62, 0.62, 0.6), "grime": 0.5, "snow_threshold": 0.8}), "UtilityPoles")
 	hardware.to_instance(node, Mats.surface("metal_galv", {"snow_threshold": 0.6}), "PoleHardware")
@@ -357,6 +605,7 @@ func _commit() -> void:
 	gm.set_shader_parameter("stripe_width", 0.14)
 	gm.set_shader_parameter("detail_tex", Mats.detail())
 	guards.to_instance(node, gm, "PoleGuards")
+	_commit_tank()
 	var wmi := wires.to_instance(node, Mats.surface("metal_dark", {"albedo": Color(0.05, 0.05, 0.055), "snow_threshold": 0.55, "metallic": 0.2}), "PowerLines", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	wmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	lamps.to_instance(node, Mats.std_emissive("streetlamp_lens", Color(1.0, 0.85, 0.65), 3.0), "LampLenses", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)

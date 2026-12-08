@@ -4,6 +4,7 @@ extends RefCounted
 
 const SURFACE := preload("res://shaders/surface.gdshader")
 const ASPHALT := preload("res://shaders/asphalt.gdshader")
+const BALLAST := preload("res://shaders/ballast.gdshader")
 const L := preload("res://scripts/proc/layout.gd")
 
 static var _tex: Dictionary = {}
@@ -169,6 +170,10 @@ static func asphalt() -> ShaderMaterial:
 	m.set_shader_parameter("gauge", L.GAUGE)
 	_mat["__asphalt"] = m
 	return m
+
+## Track ballast: procedural Voronoi stones, tinted by vertex colour.
+static func ballast() -> ShaderMaterial:
+	return shader_mat("__ballast", BALLAST, {"detail_tex": detail(), "micro_tex": micro()})
 
 ## Generic shader-material factory for the special-purpose shaders.
 static func shader_mat(key: String, shader: Shader, params := {}) -> ShaderMaterial:

@@ -1,6 +1,8 @@
-## Level crossing (fumikiri): four warning posts with alternating red lamps,
-## crossbucks, directional arrow indicators, gate machines with striped
-## arms (shōdanki), and a synthesized electronic crossing bell.
+## Level crossing (fumikiri): four warning posts (alternating red lamps with
+## hooded back boards, crossbucks, directional arrow indicators, electronic
+## bell, junction box, name plate), gate machines (shōdanki) with an access
+## door, drive hub, counterweight and a tapered striped boom carrying flashing
+## lamps and a tip light, and a synthesized electronic crossing bell.
 extends Node3D
 
 const MB := preload("res://scripts/proc/mesh_builder.gd")
@@ -9,6 +11,7 @@ const L := preload("res://scripts/proc/layout.gd")
 const Occ := preload("res://scripts/proc/occupancy.gd")
 const Synth := preload("res://scripts/audio/synth.gd")
 const STRIPES := preload("res://shaders/stripes.gdshader")
+const Props := preload("res://scripts/builders/props.gd")
 
 const ARM_UP := deg_to_rad(84.0)
 const LOWER_DELAY := 3.5
@@ -69,83 +72,197 @@ func _stripe_mat(axis: Vector3, skew: Vector3, width: float) -> ShaderMaterial:
 	m.set_shader_parameter("detail_tex", Mats.detail())
 	return m
 
+## Curved lamp hood (visor): an arc of thin sheet over the top of a lamp,
+## projecting `length` along +z*face from the back plate at `c`.
+func _hood(mb: MB, c: Vector3, face: float, r: float, length: float, col: Color) -> void:
+	var t := 0.006
+	var segs := 9
+	var a0 := deg_to_rad(-12.0)
+	var a1 := deg_to_rad(192.0)
+	var z1 := Vector3(0, 0, face * length)
+	for i in segs:
+		var aa := lerpf(a0, a1, float(i) / segs)
+		var ab := lerpf(a0, a1, float(i + 1) / segs)
+		var da := Vector3(cos(aa), sin(aa), 0)
+		var db := Vector3(cos(ab), sin(ab), 0)
+		# the hood's lower edge is cut back toward the plate (a raked visor)
+		var la := z1 * (0.55 + 0.45 * clampf(sin(aa) + 0.2, 0.0, 1.0))
+		var lb := z1 * (0.55 + 0.45 * clampf(sin(ab) + 0.2, 0.0, 1.0))
+		var oa := c + da * (r + t)
+		var ob := c + db * (r + t)
+		var ia := c + da * r
+		var ib := c + db * r
+		mb.quad_auto(oa, ob, ob + lb, oa + la, (da + db) * 0.5, col)
+		mb.quad_auto(ia, ib, ib + lb, ia + la, -(da + db) * 0.5, col)
+		mb.quad_auto(oa + la, ob + lb, ib + lb, ia + la, Vector3(0, 0, face), col)
+	for k in 2:
+		var a := a0 if k == 0 else a1
+		var d := Vector3(cos(a), sin(a), 0)
+		var l := z1 * (0.55 + 0.45 * clampf(sin(a) + 0.2, 0.0, 1.0))
+		var tang := Vector3(-sin(a), cos(a), 0) * (-1.0 if k == 0 else 1.0)
+		mb.quad_auto(c + d * r, c + d * (r + t), c + d * (r + t) + l, c + d * r + l, tang, col)
+
 func _build_unit(base: Vector3, sx: float, ss: float, pole_mat: ShaderMaterial, arm_mat: ShaderMaterial) -> void:
+	# gate machine housing beside the post, nearer the track; the boom hangs on
+	# a shaft out of its track-side face
+	var gm_pos := Vector3(sx * 0.15, 0, -ss * 0.45)
+	var piv_z := gm_pos.z - ss * 0.26
 	Occ.add(base, 0.22, 0.0, 3.7, "crossing_post")
-	Occ.add(base + Vector3(sx * 0.15, 0, -ss * 0.45), 0.3, 0.0, 1.3, "gate_machine")
+	Occ.add(base + gm_pos + Vector3(0, 0, -ss * 0.05), 0.3, 0.0, 1.3, "gate_machine")
 	var unit := Node3D.new()
 	unit.name = "CrossingPost"
 	unit.position = base
 	add_child(unit)
 	var body := MB.new()
+	var metal := MB.new()
 	var striped := Color(1, 1, 1, 1)
 	var dark := Color(0.06, 0.06, 0.065, 0.0)
 	var grey := Color(0.32, 0.33, 0.34, 0.0)
-	# warning post
-	body.cylinder(Transform3D(Basis(), Vector3(0, 0, 0)), 0.2, 0.2, 0.12, 12, grey)
-	body.cylinder(Transform3D(Basis(), Vector3(0, 0.12, 0)), 0.075, 0.07, 3.45, 12, striped)
+	var box_grey := Color(0.42, 0.44, 0.43, 0.0)
+	var conc := Color(0.5, 0.5, 0.48, 0.0)
+	var mcol := Color(1, 1, 1)
+	# ---------------- warning post ----------------
+	body.cylinder(Transform3D(Basis(), Vector3(0, -0.02, 0)), 0.22, 0.2, 0.14, 14, conc)
+	for k in 4:
+		var a := TAU * (float(k) + 0.5) / 4.0
+		metal.cylinder(Transform3D(Basis(), Vector3(cos(a) * 0.15, 0.12, sin(a) * 0.15)), 0.018, 0.018, 0.02, 6, mcol)
+	body.cylinder(Transform3D(Basis(), Vector3(0, 0.12, 0)), 0.11, 0.1, 0.06, 14, dark)
+	body.cylinder(Transform3D(Basis(), Vector3(0, 0.12, 0)), 0.075, 0.07, 3.45, 14, striped)
+	body.cylinder(Transform3D(Basis(), Vector3(0, 3.57, 0)), 0.08, 0.03, 0.07, 12, dark)
 	# lamp heads on both faces (towards approaching traffic and behind)
 	var lamp_h := 2.45
 	for face: float in [-1.0, 1.0]:
 		var fz := face * 0.09
 		body.box(Transform3D(Basis(), Vector3(0, lamp_h, fz * 0.4)), Vector3(0.9, 0.08, 0.06), dark)
 		for lx: float in [-0.33, 0.33]:
-			var back := Transform3D(Basis(Vector3.RIGHT, PI * 0.5 * face), Vector3(lx, lamp_h, fz))
-			body.cylinder(back, 0.2, 0.2, 0.03, 18, dark, true, true)
-			var hous := Transform3D(Basis(Vector3.RIGHT, PI * 0.5 * face), Vector3(lx, lamp_h, fz))
-			body.cylinder(hous, 0.13, 0.13, 0.11, 16, dark, false, false)
-			# visor
-			body.box(Transform3D(Basis(), Vector3(lx, lamp_h + 0.14, fz + face * 0.13)), Vector3(0.3, 0.015, 0.22), dark)
+			var rb := Basis(Vector3.RIGHT, PI * 0.5 * face)
+			# round black back board with a raised rim
+			body.cylinder(Transform3D(rb, Vector3(lx, lamp_h, fz)), 0.2, 0.2, 0.025, 24, dark, true, true)
+			body.cylinder(Transform3D(rb, Vector3(lx, lamp_h, fz + face * 0.025)), 0.2, 0.194, 0.008, 24, Color(0.1, 0.1, 0.105, 0.0), false, false)
+			body.cylinder(Transform3D(rb, Vector3(lx, lamp_h, fz)), 0.13, 0.13, 0.1, 18, dark, false, false)
+			_hood(body, Vector3(lx, lamp_h, fz + face * 0.033), face, 0.145, 0.2, dark)
 			var lens := MB.new()
-			lens.cylinder(Transform3D(Basis(Vector3.RIGHT, PI * 0.5 * face), Vector3(lx, lamp_h, fz + face * 0.1)), 0.115, 0.11, 0.02, 20, Color.WHITE, true, false)
+			lens.cylinder(Transform3D(rb, Vector3(lx, lamp_h, fz + face * 0.09)), 0.118, 0.112, 0.022, 24, Color.WHITE, true, false)
 			var lmi := lens.to_instance(unit, _lamp_a if lx < 0.0 else _lamp_b, "Lamp", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 			lmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-		# directional arrow indicator box
+		# directional arrow indicator box with a rain hood
 		var ay := 1.98
 		body.box(Transform3D(Basis(), Vector3(0, ay, fz)), Vector3(0.62, 0.22, 0.1), dark)
+		body.box(Transform3D(Basis(), Vector3(0, ay + 0.125, fz + face * 0.02)), Vector3(0.66, 0.012, 0.15), dark)
 		for dirx: float in [-1.0, 1.0]:
 			var arrow := MB.new()
-			var tip := Vector3(dirx * 0.27, ay, fz + face * 0.055)
-			var b0 := Vector3(dirx * 0.14, ay + 0.08, fz + face * 0.055)
-			var b1 := Vector3(dirx * 0.14, ay - 0.08, fz + face * 0.055)
+			var tip := Vector3(dirx * 0.27, ay, fz + face * 0.056)
+			var b0 := Vector3(dirx * 0.14, ay + 0.08, fz + face * 0.056)
+			var b1 := Vector3(dirx * 0.14, ay - 0.08, fz + face * 0.056)
 			arrow.tri(tip, b0, b1, Vector3(0, 0, face))
-			arrow.quad_auto(Vector3(dirx * 0.14, ay + 0.03, fz + face * 0.055), Vector3(dirx * 0.04, ay + 0.03, fz + face * 0.055),
-				Vector3(dirx * 0.04, ay - 0.03, fz + face * 0.055), Vector3(dirx * 0.14, ay - 0.03, fz + face * 0.055), Vector3(0, 0, face))
+			arrow.quad_auto(Vector3(dirx * 0.14, ay + 0.03, fz + face * 0.056), Vector3(dirx * 0.04, ay + 0.03, fz + face * 0.056),
+				Vector3(dirx * 0.04, ay - 0.03, fz + face * 0.056), Vector3(dirx * 0.14, ay - 0.03, fz + face * 0.056), Vector3(0, 0, face))
 			arrow.to_instance(unit, _arrow_w if dirx < 0.0 else _arrow_e, "Arrow", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-	# speaker horn
-	body.cylinder(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5 * ss), Vector3(0, 3.38, 0)), 0.04, 0.12, 0.18, 10, dark)
-	body.cylinder(Transform3D(Basis(), Vector3(0, 3.57, 0)), 0.05, 0.0, 0.08, 8, dark)
-	# gate machine housing beside the post, nearer the track
-	var gm_pos := Vector3(sx * 0.15, 0, -ss * 0.45)
-	body.box(Transform3D(Basis(), gm_pos + Vector3(0, 0.6, 0)), Vector3(0.38, 1.2, 0.34), Color(0.75, 0.62, 0.1, 0.0))
-	body.box(Transform3D(Basis(), gm_pos + Vector3(0, 1.22, 0)), Vector3(0.44, 0.05, 0.4), dark)
-	body.cylinder(Transform3D(Basis(Vector3.FORWARD, PI * 0.5), gm_pos + Vector3(0.0, 0.95, 0)), 0.07, 0.07, 0.25, 10, dark, true, true)
+	# electronic bell: louvred drum on a bracket, horn speaker on top
+	var bell_c := Vector3(0, 3.33, 0)
+	body.cylinder(Transform3D(Basis(), bell_c + Vector3(0, -0.09, 0)), 0.1, 0.1, 0.16, 16, box_grey)
+	body.cylinder(Transform3D(Basis(), bell_c + Vector3(0, 0.07, 0)), 0.115, 0.06, 0.05, 16, dark)
+	for k in 3:
+		body.cylinder(Transform3D(Basis(), bell_c + Vector3(0, -0.07 + k * 0.045, 0)), 0.108, 0.108, 0.012, 16, dark, false, false)
+	body.cylinder(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5 * ss), Vector3(0, 3.48, 0)), 0.035, 0.1, 0.15, 12, dark)
+	# junction box on the field side of the post, with its conduit
+	var jx := sx * (0.075 + 0.075)
+	body.box(Transform3D(Basis(), Vector3(jx, 1.36, 0)), Vector3(0.15, 0.34, 0.24), box_grey)
+	body.box(Transform3D(Basis(), Vector3(jx, 1.545, 0)), Vector3(0.17, 0.02, 0.27), dark)
+	body.box(Transform3D(Basis(), Vector3(jx + sx * 0.08, 1.36, 0)), Vector3(0.012, 0.28, 0.19), box_grey)
+	metal.box(Transform3D(Basis(), Vector3(jx + sx * 0.09, 1.36, 0.07)), Vector3(0.014, 0.05, 0.018), mcol)
+	for y: float in [1.25, 1.47]:
+		metal.cylinder(Transform3D(Basis(), Vector3(0, y, 0)), 0.082, 0.082, 0.03, 14, mcol, false, false)
+	metal.cylinder(Transform3D(Basis(), Vector3(jx, 0.1, -0.06)), 0.022, 0.022, 1.09, 8, mcol)
+	# crossing name plate facing the approach
+	body.box(Transform3D(Basis(), Vector3(0, 1.64, ss * 0.08)), Vector3(0.3, 0.14, 0.02), Color(0.9, 0.9, 0.88, 0.0))
+	var lb := Transform3D(Basis(Vector3.UP, 0.0 if ss > 0.0 else PI), Vector3(0, 1.64, ss * 0.096))
+	Props.label(unit, "桜町踏切", lb, 0.062, Color(0.05, 0.05, 0.06), "gothic")
+	# ---------------- gate machine ----------------
+	body.box(Transform3D(Basis(), gm_pos + Vector3(0, 0.05, 0)), Vector3(0.52, 0.1, 0.46), conc)
+	body.box(Transform3D(Basis(), gm_pos + Vector3(0, 0.6, 0)), Vector3(0.36, 1.0, 0.3), striped)
+	body.box(Transform3D(Basis(), gm_pos + Vector3(0, 1.12, 0)), Vector3(0.42, 0.04, 0.36), dark)
+	body.box(Transform3D(Basis(), gm_pos + Vector3(0, 1.16, 0)), Vector3(0.3, 0.04, 0.24), dark)
+	# access door on the field-side face: gasket frame, door leaf, handle, lock, hinges
+	var dx := gm_pos.x + sx * 0.18
+	var gz := gm_pos.z
+	body.box(Transform3D(Basis(), Vector3(dx + sx * 0.004, 0.62, gz)), Vector3(0.01, 0.76, 0.25), dark)
+	body.box(Transform3D(Basis(), Vector3(dx + sx * 0.01, 0.62, gz)), Vector3(0.016, 0.74, 0.23), Color(0.78, 0.64, 0.1, 0.0))
+	metal.box(Transform3D(Basis(), Vector3(dx + sx * 0.027, 0.68, gz + ss * 0.08)), Vector3(0.02, 0.11, 0.024), mcol)
+	metal.cylinder(Transform3D(Basis(Vector3.BACK, -PI * 0.5 * sx), Vector3(dx + sx * 0.017, 0.58, gz + ss * 0.08)), 0.012, 0.012, 0.013, 8, mcol)
+	for hy: float in [0.34, 0.86]:
+		metal.cylinder(Transform3D(Basis(), Vector3(dx + sx * 0.013, hy, gz - ss * 0.107)), 0.011, 0.011, 0.07, 8, mcol)
+	# ventilation louvres on the approach-side face
+	for k in 4:
+		body.box(Transform3D(Basis(Vector3.RIGHT, ss * 0.35), Vector3(gm_pos.x, 0.8 + k * 0.05, gz + ss * 0.158)), Vector3(0.22, 0.026, 0.012), dark)
+	# drive shaft out of the track-side face, with its bearing boss
+	var shaft_b := Basis(Vector3.RIGHT, -PI * 0.5 * ss)
+	metal.cylinder(Transform3D(shaft_b, Vector3(gm_pos.x, 0.95, gm_pos.z - ss * 0.15)), 0.085, 0.075, 0.03, 14, mcol)
+	metal.cylinder(Transform3D(shaft_b, Vector3(gm_pos.x, 0.95, gm_pos.z - ss * 0.15)), 0.04, 0.04, 0.12, 10, mcol)
 	body.to_instance(unit, pole_mat, "PostBody")
-	# crossbuck (X) boards
+	metal.to_instance(unit, Mats.surface("metal_dark", {"albedo": Color(0.2, 0.2, 0.21), "rust": 0.35, "snow_threshold": 0.75}), "CrossingHardware", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	# crossbuck (X) boards on a bracket, one board just in front of the other
+	var cb_br := MB.new()
+	cb_br.box(Transform3D(Basis(), Vector3(0, 3.05, ss * 0.093)), Vector3(0.09, 0.12, 0.05), dark)
+	cb_br.cylinder(Transform3D(Basis(Vector3.RIGHT, PI * 0.5 * ss), Vector3(0, 3.05, ss * 0.181)), 0.045, 0.04, 0.012, 12, dark)
+	cb_br.to_instance(unit, pole_mat, "CrossbuckBracket")
+	var k_cb := 0
 	for ang: float in [deg_to_rad(35.0), deg_to_rad(-35.0)]:
 		var cb := MB.new()
 		cb.box(Transform3D.IDENTITY, Vector3(1.1, 0.16, 0.03))
 		var cmi := cb.to_instance(unit, arm_mat, "Crossbuck")
-		cmi.position = Vector3(0, 3.05, 0.05 * ss)
+		cmi.position = Vector3(0, 3.05, ss * (0.133 + 0.031 * k_cb))
 		cmi.rotation = Vector3(0, 0, ang)
-	# gate arm on a pivot, pointing across its half of the road
+		k_cb += 1
+	# ---------------- boom on its pivot ----------------
 	var pivot := Node3D.new()
 	pivot.name = "ArmPivot"
-	pivot.position = gm_pos + Vector3(0, 0.95, 0)
+	pivot.position = Vector3(gm_pos.x, 0.95, piv_z)
 	pivot.rotation.y = PI if sx > 0.0 else 0.0
 	unit.add_child(pivot)
-	var arm_len := L.ROAD_HALF + 0.2
-	var arm := MB.new()
-	arm.box(Transform3D(Basis(), Vector3(arm_len * 0.5 + 0.12, 0, 0)), Vector3(arm_len, 0.075, 0.075))
-	arm.box(Transform3D(Basis(), Vector3(-0.35, 0, 0)), Vector3(0.5, 0.16, 0.16), Color(0.12, 0.12, 0.12, 0.0))
 	var arm_node := Node3D.new()
 	arm_node.name = "Arm"
 	pivot.add_child(arm_node)
+	var arm_len := L.ROAD_HALF + 0.2
+	var r0 := 0.045
+	var r1 := 0.026
+	var x0 := 0.22
+	var x1 := arm_len + 0.12
+	var arm := MB.new()
+	# tapered octagonal fibreglass boom, yellow/black
+	arm.cylinder(Transform3D(Basis(Vector3.BACK, -PI * 0.5), Vector3(x0, 0, 0)), r0, r1, x1 - x0, 8, striped)
 	arm.to_instance(arm_node, arm_mat, "ArmMesh")
-	# small red lamps along the arm (lit with lamp A/B)
+	var hw := MB.new()
+	# hub with a bolt circle, boom clamp, counterweight arm and stacked weights
+	var hub_b := Basis(Vector3.RIGHT, PI * 0.5)
+	hw.cylinder(Transform3D(hub_b, Vector3(0, 0, -0.03)), 0.11, 0.11, 0.06, 18, Color(0.2, 0.2, 0.21))
+	for k in 6:
+		var a := TAU * float(k) / 6.0
+		hw.cylinder(Transform3D(hub_b, Vector3(cos(a) * 0.075, sin(a) * 0.075, 0.03)), 0.014, 0.014, 0.012, 6, Color(0.5, 0.5, 0.5))
+		hw.cylinder(Transform3D(hub_b, Vector3(cos(a) * 0.075, sin(a) * 0.075, -0.042)), 0.014, 0.014, 0.012, 6, Color(0.5, 0.5, 0.5))
+	hw.box(Transform3D(Basis(), Vector3(0.2, 0, 0)), Vector3(0.36, 0.12, 0.12), Color(0.22, 0.22, 0.23))
+	for bx: float in [0.1, 0.3]:
+		hw.box(Transform3D(Basis(), Vector3(bx, 0, 0)), Vector3(0.035, 0.14, 0.14), Color(0.3, 0.3, 0.31))
+	hw.box(Transform3D(Basis(), Vector3(-0.3, 0, 0)), Vector3(0.42, 0.06, 0.05), Color(0.22, 0.22, 0.23))
+	for k in 3:
+		hw.box(Transform3D(Basis(), Vector3(-0.42 - k * 0.075, 0, 0)), Vector3(0.065, 0.2, 0.13), Color(0.16, 0.16, 0.17))
+	hw.to_instance(arm_node, Mats.surface("metal_dark", {"albedo": Color(0.2, 0.2, 0.21), "rust": 0.4, "snow_threshold": 0.7}), "ArmHardware")
+	# small red lamps along the boom (lit with lamp A/B) and a tip lamp
 	for i in 3:
+		var lxp := 0.9 + i * 1.3
+		var ry := lerpf(r0, r1, (lxp - x0) / (x1 - x0))
+		var lh := MB.new()
+		lh.cylinder(Transform3D(Basis(), Vector3(lxp, ry - 0.006, 0)), 0.036, 0.034, 0.03, 12, Color(0.05, 0.05, 0.05))
+		lh.to_instance(arm_node, Mats.surface("rubber"), "ArmLampBase", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		var lm := MB.new()
-		lm.cylinder(Transform3D(Basis(), Vector3(0.9 + i * 1.3, 0.035, 0)), 0.035, 0.03, 0.05, 10)
+		lm.cylinder(Transform3D(Basis(), Vector3(lxp, ry + 0.024, 0)), 0.03, 0.012, 0.026, 12)
 		lm.to_instance(arm_node, _lamp_a if i % 2 == 0 else _lamp_b, "ArmLamp", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	var tipb := MB.new()
+	tipb.cylinder(Transform3D(Basis(Vector3.BACK, -PI * 0.5), Vector3(x1 - 0.004, 0, 0)), 0.03, 0.03, 0.05, 10, Color(0.05, 0.05, 0.05), true, false)
+	tipb.to_instance(arm_node, Mats.surface("rubber"), "ArmTipCap", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	var tipl := MB.new()
+	tipl.cylinder(Transform3D(Basis(Vector3.BACK, -PI * 0.5), Vector3(x1 + 0.046, 0, 0)), 0.024, 0.008, 0.03, 12)
+	tipl.to_instance(arm_node, _lamp_b, "ArmTipLamp", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	_arms.append(arm_node)
 	# real lights for the flashers
 	for lx: float in [-0.33, 0.33]:
@@ -156,7 +273,7 @@ func _build_unit(base: Vector3, sx: float, ss: float, pole_mat: ShaderMaterial, 
 		ol.omni_attenuation = 1.4
 		ol.light_volumetric_fog_energy = 1.0
 		ol.light_size = 0.0
-		ol.position = Vector3(lx, lamp_h, 0.32 * ss)
+		ol.position = Vector3(lx, lamp_h, 0.36 * ss)
 		ol.shadow_enabled = false
 		unit.add_child(ol)
 		(_lights_a if lx < 0.0 else _lights_b).append(ol)
@@ -173,9 +290,9 @@ func _build_unit(base: Vector3, sx: float, ss: float, pole_mat: ShaderMaterial, 
 	sb.add_child(cs)
 	var cs2 := CollisionShape3D.new()
 	var bx := BoxShape3D.new()
-	bx.size = Vector3(0.4, 1.25, 0.36)
+	bx.size = Vector3(0.4, 1.2, 0.34)
 	cs2.shape = bx
-	cs2.position = gm_pos + Vector3(0, 0.62, 0)
+	cs2.position = gm_pos + Vector3(0, 0.6, 0)
 	sb.add_child(cs2)
 	# bell speakers on two diagonal posts
 	if sx * ss > 0.0:
