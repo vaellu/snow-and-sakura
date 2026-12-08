@@ -56,6 +56,8 @@ var _door_lo := 0.0
 var _door_hi := 0.0
 var _mbs: Dictionary = {}
 var _win: MB
+var _tiles: Array[Transform3D] = []   # building-local kawara eave tile ends
+static var _tile_mesh: ArrayMesh
 
 func build_town(root_node: Node3D, reserved_rects: Array[PackedVector2Array]) -> Node3D:
 	root = root_node
@@ -394,6 +396,7 @@ func _begin(xf: Transform3D, kind: String) -> void:
 	_b.transform = xf
 	town.add_child(_b)
 	_mbs = {}
+	_tiles = []
 	_win = Props.new_window_mb()
 	building_count += 1
 
@@ -420,6 +423,22 @@ func _end(w: float, d: float, h: float, collide := true) -> void:
 			mi.visibility_range_end = 55.0
 			mi.visibility_range_end_margin = 6.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	if not _tiles.is_empty():
+		var tmm := MultiMesh.new()
+		tmm.transform_format = MultiMesh.TRANSFORM_3D
+		tmm.mesh = _kawara_tile_mesh()
+		tmm.instance_count = _tiles.size()
+		for i in _tiles.size():
+			tmm.set_instance_transform(i, _tiles[i])
+		var tmi := MultiMeshInstance3D.new()
+		tmi.name = "KawaraEaveTiles"
+		tmi.multimesh = tmm
+		tmi.material_override = Mats.surface("roof_kawara", {"pattern": 0})
+		tmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tmi.visibility_range_end = 75.0
+		tmi.visibility_range_end_margin = 8.0
+		tmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		_b.add_child(tmi)
 	if not _win.is_empty():
 		var wmi := _win.to_instance(_b, Props.window_material(), "Windows", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		wmi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
@@ -447,6 +466,81 @@ func _light_color() -> Color:
 	return COOL * rng.randf_range(0.4, 0.8)
 
 ## Gable roof with ridge along X. Returns ridge height.
+## One kawara eave unit, local frame: x along the eave, y = roof normal,
+## z = down-slope (outwards), origin on the slab top at the eave edge.
+## A concave pan (hira-gawara) with its decorated front lip, the convex cover
+## roll (maru-gawara) over the joint and its round end disc (tomoe).
+static func _kawara_tile_mesh() -> ArrayMesh:
+	if _tile_mesh:
+		return _tile_mesh
+	var mb := MB.new()
+	mb.zbias = false
+	var c := Color(1, 1, 1)
+	mb.box_minmax(Transform3D.IDENTITY, Vector3(-0.125, 0.004, -0.36), Vector3(0.125, 0.024, 0.0), c)
+	mb.box_minmax(Transform3D.IDENTITY, Vector3(-0.125, -0.03, 0.0), Vector3(0.125, 0.035, 0.022), c * 0.92)
+	var along := Basis(Vector3.RIGHT, PI * 0.5)    # cylinder axis +Y -> +Z
+	mb.cylinder(Transform3D(along, Vector3(0.135, 0.03, -0.36)), 0.056, 0.056, 0.36, 8, c, false, false)
+	mb.cylinder(Transform3D(along, Vector3(0.135, 0.03, 0.0)), 0.07, 0.07, 0.026, 12, c * 0.95, true, false)
+	mb.cylinder(Transform3D(along, Vector3(0.135, 0.03, 0.026)), 0.03, 0.022, 0.012, 8, c * 0.85, true, false)
+	_tile_mesh = mb.commit()
+	return _tile_mesh
+
+## Row of eave tile ends along a slab edge. `slab` is the slab's building-local
+## transform, `top` its half thickness, `edge` the local z of the eave edge.
+func _eave_tiles(slab: Transform3D, top: float, edge: float, x0: float, x1: float) -> void:
+	var flip := edge < 0.0
+	var tb := slab.basis * (Basis(Vector3.UP, PI) if flip else Basis())
+	var pitch := 0.27
+	var n := maxi(1, int((x1 - x0) / pitch))
+	var start := (x0 + x1) * 0.5 - (n - 1) * pitch * 0.5
+	for k in n:
+		var x := start + k * pitch
+		_tiles.append(Transform3D(tb, slab * Vector3(x, top, edge)))
+
+## Japanese-style UHF Yagi aerial on a guyed mast (base = mast foot).
+func _antenna(base: Vector3, yaw: float) -> void:
+	var m := _m("metal_galv")
+	var mast_h := 2.1
+	m.cylinder(Transform3D(Basis(), base), 0.022, 0.02, mast_h, 6)
+	m.cylinder(Transform3D(Basis(), base - Vector3(0, 0.02, 0)), 0.09, 0.09, 0.03, 8)
+	var yb := Basis(Vector3.UP, yaw)
+	var dir := yb * Vector3(1, 0, 0)
+	var side := yb * Vector3(0, 0, 1)
+	for level: float in [mast_h - 0.08, mast_h - 0.55]:
+		var c := base + Vector3(0, level, 0)
+		var boom := 1.3 if level > mast_h - 0.3 else 0.9
+		m.cylinder_between(c - dir * 0.25, c + dir * boom, 0.012, 0.012, 4)
+		var n_el := 9 if boom > 1.0 else 6
+		for e in n_el:
+			var t := float(e) / float(n_el - 1)
+			var p := c - dir * 0.2 + dir * (boom + 0.15) * t
+			var half := lerpf(0.26, 0.14, t)
+			m.cylinder_between(p - side * half, p + side * half, 0.0045, 0.0045, 3)
+	# reflector screen behind the boom
+	var rc := base + Vector3(0, mast_h - 0.08, 0) - dir * 0.28
+	for e in 4:
+		var oy := -0.15 + e * 0.1
+		m.cylinder_between(rc + Vector3(0, oy, 0) - side * 0.22, rc + Vector3(0, oy, 0) + side * 0.22, 0.004, 0.004, 3)
+	# three guy wires to the roof
+	for g in 3:
+		var a := yaw + TAU * g / 3.0 + 0.5
+		var foot := base + Vector3(cos(a) * 0.9, -0.15, sin(a) * 0.9)
+		_m("metal_dark").cylinder_between(base + Vector3(0, mast_h * 0.7, 0), foot, 0.003, 0.003, 3)
+
+## Snow lying on a roof slab: a height-field in the slab's frame (y = slab
+## normal) between x0..x1 / z0..z1, `t` thick at most, wind-rippled, easing
+## to a 4 mm film at its borders so it never ends in a hard box edge.
+func _roof_snow(slab: Transform3D, top: float, x0: float, x1: float, z0: float, z1: float, t: float) -> void:
+	var seed_off := float(building_count) * 7.31
+	var fn := func(x: float, z: float) -> float:
+		var e := minf(minf(x - x0, x1 - x), minf(z - z0, z1 - z))
+		var edge := smoothstep(0.0, 0.4, e)
+		var ripple := Terrain.n2(x * 9.0 + seed_off * 10.0, z * 22.0) * 0.45 + Terrain.n2(x * 30.0, z * 40.0 + seed_off * 10.0) * 0.2
+		return top + 0.004 + t * edge * clampf(0.75 + ripple, 0.35, 1.2)
+	var nx := maxi(6, int((x1 - x0) / 0.35))
+	var nz := maxi(4, int((z1 - z0) / 0.3))
+	_m("snow").grid(slab, x0, z0, x1, z1, nx, nz, fn, Color.WHITE)
+
 func _gable_roof(w: float, d: float, wall_h: float, overhang: float, mat := "roof_kawara") -> float:
 	var half := d * 0.5 + overhang
 	var rise := half * tan(ROOF_PITCH)
@@ -460,19 +554,37 @@ func _gable_roof(w: float, d: float, wall_h: float, overhang: float, mat := "roo
 		var cz := -d * 0.5 + side * half * 0.5
 		var cy := base_y + rise * 0.5 + 0.06
 		var b := Basis(Vector3.RIGHT, side * ROOF_PITCH)
-		roof.box(Transform3D(b, Vector3(0, cy, cz)), Vector3(w + 0.5, 0.12, slope_len + 0.02))
-		# accumulated snow layer, inset from the eaves, thicker in the middle
-		var sn := Transform3D(b, Vector3(0, cy + 0.11 / cos(ROOF_PITCH), cz - side * 0.08))
-		snow.box(sn, Vector3(w + 0.3, 0.11, slope_len - 0.3), Color.WHITE, true)
+		var slab := Transform3D(b, Vector3(0, cy, cz))
+		roof.box(slab, Vector3(w + 0.5, 0.12, slope_len + 0.02))
+		# accumulated snow: a soft drift surface, thickest mid-slope, thinning
+		# to nothing at its edges and stopping short of the tiled eave
+		var hl := (slope_len + 0.02) * 0.5
+		var za := -hl if side > 0.0 else -hl + 0.2
+		var zb := hl - 0.2 if side > 0.0 else hl
+		_roof_snow(slab, 0.06, -w * 0.5 - 0.16, w * 0.5 + 0.16, za, zb, 0.15)
+		# real tile ends along the eave
+		_eave_tiles(slab, 0.06, side * (slope_len + 0.02) * 0.5, -w * 0.5 - 0.12, w * 0.5 + 0.12)
+		# verge rolls (sode-gawara) finishing both gable edges
+		for ex: float in [-1.0, 1.0]:
+			roof.cylinder(slab * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(ex * (w * 0.5 + 0.19), 0.075, -(slope_len + 0.02) * 0.5)), 0.068, 0.068, slope_len + 0.02, 8, Color.WHITE, true, true)
 		# eave fascia + gutter
 		var ez := -d * 0.5 + side * half
 		_m("wood_dark").box(Transform3D(Basis(), Vector3(0, base_y - 0.02, ez)), Vector3(w + 0.5, 0.16, 0.06))
 		_m("metal_galv").cylinder(Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(-w * 0.5 - 0.25, base_y - 0.1, ez + side * 0.08)), 0.06, 0.06, w + 0.5, 8, Color.WHITE, true, true)
-	# ridge cap and onigawara end tiles
-	roof.box(Transform3D(Basis(), Vector3(0, ridge_y + 0.14, -d * 0.5)), Vector3(w + 0.55, 0.26, 0.34))
-	snow.box(Transform3D(Basis(), Vector3(0, ridge_y + 0.3, -d * 0.5)), Vector3(w + 0.3, 0.08, 0.3), Color.WHITE, true)
+	# ridge: stacked noshi-gawara courses under a round kanmuri cap
+	for k in 3:
+		roof.box(Transform3D(Basis(), Vector3(0, ridge_y + 0.035 + k * 0.065, -d * 0.5)), Vector3(w + 0.5 - k * 0.03, 0.06, 0.44 - k * 0.07), Color(1, 1, 1) * (1.0 - k * 0.04))
+	var cap_y := ridge_y + 0.035 + 2.0 * 0.065 + 0.03 + 0.06
+	roof.cylinder(Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(-(w + 0.44) * 0.5, cap_y, -d * 0.5)), 0.088, 0.088, w + 0.44, 10, Color.WHITE, true, true)
+	snow.box(Transform3D(Basis(), Vector3(0, cap_y + 0.09, -d * 0.5)), Vector3(w + 0.25, 0.07, 0.2), Color.WHITE, true)
+	# onigawara: arched ridge-end tiles with a raised crest disc
+	var oni := PackedVector2Array([Vector2(-0.3, 0.0), Vector2(0.3, 0.0), Vector2(0.31, 0.14), Vector2(0.26, 0.32),
+		Vector2(0.15, 0.46), Vector2(0.0, 0.52), Vector2(-0.15, 0.46), Vector2(-0.26, 0.32), Vector2(-0.31, 0.14)])
 	for ex: float in [-1.0, 1.0]:
-		roof.box(Transform3D(Basis(), Vector3(ex * (w * 0.5 + 0.25), ridge_y + 0.2, -d * 0.5)), Vector3(0.16, 0.48, 0.42))
+		var xa := ex * (w * 0.5 + 0.22)
+		var xb := ex * (w * 0.5 + 0.3)
+		roof.extrude(Transform3D(Basis(), Vector3(0, ridge_y - 0.02, -d * 0.5)), oni, minf(xa, xb), maxf(xa, xb), Color(0.9, 0.9, 0.92), true)
+		roof.cylinder(Transform3D(Basis(Vector3.FORWARD, ex * PI * 0.5), Vector3(xb, ridge_y + 0.26, -d * 0.5)), 0.085, 0.07, 0.03, 12, Color(0.8, 0.8, 0.82), true, false)
 	# gable triangles
 	var gable := _m(_wall_mat)
 	for ex: float in [-1.0, 1.0]:
@@ -488,7 +600,10 @@ func _hisashi(w: float, y: float, depth := 0.95) -> void:
 	var b := Basis(Vector3.RIGHT, pitch)
 	var c := Vector3(0, y - depth * tan(pitch) * 0.5 + 0.05, depth * 0.5)
 	_m("roof_kawara").box(Transform3D(b, c), Vector3(w + 0.1, 0.09, sl))
-	_m("snow").box(Transform3D(b, c + Vector3(0, 0.09, -0.04)), Vector3(w - 0.05, 0.08, sl - 0.2), Color.WHITE, true)
+	_roof_snow(Transform3D(b, c), 0.045, -w * 0.5 + 0.02, w * 0.5 - 0.02, -sl * 0.5, sl * 0.5 - 0.15, 0.1)
+	# tile ends along the front edge (kept inside this house's width, so the
+	# rows of neighbouring houses at the same height never overlap)
+	_eave_tiles(Transform3D(b, c), 0.045, sl * 0.5, -w * 0.5 + 0.03, w * 0.5 - 0.03)
 	_m("wood_dark").box(Transform3D(Basis(), Vector3(0, y - depth * tan(pitch) - 0.02, depth)), Vector3(w + 0.1, 0.12, 0.05))
 	# rafters/brackets
 	var x := -w * 0.5 + 0.2
@@ -567,6 +682,10 @@ func _machiya(xf: Transform3D, w: float, d: float, detailed: bool) -> void:
 	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(dx - door_w * 0.5 - 0.06, 0, -0.1), Vector3(dx - door_w * 0.5, 2.2, 0.06))
 	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(dx + door_w * 0.5, 0, -0.1), Vector3(dx + door_w * 0.5 + 0.06, 2.2, 0.06))
 	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(dx - door_w * 0.5 - 0.07, 2.2, -0.1), Vector3(dx + door_w * 0.5 + 0.07, 2.3, 0.07))
+	# granite threshold stone and a timber sill rail in the doorway
+	var thr_y := _ground_local(Vector3(dx, 0, 0.3))
+	_m("concrete").box_minmax(Transform3D.IDENTITY, Vector3(dx - door_w * 0.5 - 0.05, thr_y - 0.02, 0.07), Vector3(dx + door_w * 0.5 + 0.05, thr_y + 0.045, 0.42), Color(0.72, 0.72, 0.74))
+	_m(wood).box_minmax(Transform3D.IDENTITY, Vector3(dx - door_w * 0.5, 0.0, -0.12), Vector3(dx + door_w * 0.5, 0.05, 0.07))
 	if is_shop:
 		# glazed sliding doors, lit interior, noren curtain and a lantern
 		var lc := WARM * rng.randf_range(0.8, 1.1)
@@ -628,6 +747,10 @@ func _machiya(xf: Transform3D, w: float, d: float, detailed: bool) -> void:
 				_slat(Transform3D(Basis.from_scale(Vector3(1, 0.8, 1)), Vector3(bx, uy + 0.4, 0.33)))
 				bx += 0.12
 	var ridge := _gable_roof(w, d, wall_h, 0.75)
+	# TV aerials on roughly every third house, strapped to the gable end
+	if (building_count * 37 + 11) % 7 < 3:
+		var ax := (w * 0.5 - 0.35) * (1.0 if building_count % 2 == 0 else -1.0)
+		_antenna(Vector3(ax, ridge + 0.02, -d * 0.5 - 0.3), 0.3 + float(building_count % 5) * 0.25)
 	if detailed:
 		_door_lo = dx - door_w * 0.5 - 0.1
 		_door_hi = dx + door_w * 0.5 + 0.1
@@ -761,6 +884,19 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 			Props.ac_unit(_m("@vertex_paint|0.6"), Transform3D(Basis(), Vector3(w * 0.5 - 0.8, fy + 0.15, 0.7)))
 		# floor band
 		_m("concrete").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5, fy - 0.08, -0.1), Vector3(w * 0.5, fy + 0.04, 0.0), tint * 0.85)
+	# rooftop plant: condenser units on plinths and an aerial (hash-chosen so
+	# the town's random layout sequence is untouched)
+	var hsh := (building_count * 53 + 7) % 11
+	for k in 1 + hsh % 3:
+		var ux := -w * 0.5 + 1.0 + float(k) * 1.15
+		if ux > w * 0.5 - 0.8:
+			break
+		var uz := -d + 1.2 + float((hsh + k) % 3) * 0.4
+		_m("concrete").box_minmax(Transform3D.IDENTITY, Vector3(ux - 0.5, top, uz - 0.3), Vector3(ux + 0.5, top + 0.12, uz + 0.3), tint * 0.9)
+		Props.ac_unit(_m("@vertex_paint|0.6"), Transform3D(Basis(Vector3.UP, PI), Vector3(ux, top + 0.12, uz)))
+		_m("snow").box_minmax(Transform3D.IDENTITY, Vector3(ux - 0.4, top + 0.72, uz - 0.06), Vector3(ux + 0.4, top + 0.78, uz + 0.24), Color.WHITE, true)
+	if hsh < 7:
+		_antenna(Vector3(w * 0.5 - 0.9, top + 0.22, -d + 0.9), float(hsh) * 0.4)
 	# rooftop water tank / sign frame
 	if rng.randf() < 0.35:
 		var tx := rng.randf_range(-w * 0.25, w * 0.25)
@@ -865,6 +1001,11 @@ func _details(w: float, d: float, h: float, kind := "machiya") -> void:
 			if Occ.is_free(pw, 0.1, 0.0, 2.9, 0.04) and not _corner_blocked(px) and not _touches_building_zone(pw + _b.transform.basis.z * 0.1, 0.16):
 				_m("metal_galv").cylinder(Transform3D(Basis(), Vector3(px, 0.0, 0.12)), 0.045, 0.045, 2.85, 8, Color.WHITE, true, false)
 				_m("metal_galv").box(Transform3D(Basis(), Vector3(px, 0.08, 0.2)), Vector3(0.1, 0.06, 0.2))
+				# wall clamps with their stand-off straps, and the hopper head
+				for cy: float in [0.55, 1.35, 2.15]:
+					_m("metal_galv").cylinder(Transform3D(Basis(), Vector3(px, cy, 0.12)), 0.054, 0.054, 0.035, 8, Color(0.9, 0.9, 0.9), true, true)
+					_m("metal_dark").box_minmax(Transform3D.IDENTITY, Vector3(px - 0.012, cy + 0.005, 0.0), Vector3(px + 0.012, cy + 0.03, 0.075))
+				_m("metal_galv").box_minmax(Transform3D.IDENTITY, Vector3(px - 0.09, 2.78, 0.06), Vector3(px + 0.09, 2.95, 0.22))
 				Occ.add(pw, 0.1, 0.0, 2.9, "downpipe")
 				var mx := -(w * 0.5 - 0.2) * side
 				var mw := _b.transform * Vector3(mx, 0, 0.14)

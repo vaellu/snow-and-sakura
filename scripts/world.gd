@@ -229,6 +229,7 @@ func verify_shot_overrides(_shots: Array) -> Array:
 	shots.append({"name": "18_alley_sidewalk", "pos": L.rail_to_world(L.rail_x_at_world_x(5.6, 14.0), 14.0, 1.75), "look": L.rail_to_world(L.rail_x_at_world_x(7.2, 9.0), 9.0, 0.1)})
 	shots.append({"name": "19_store_row", "pos": Vector3(-43.0, 1.7, 6.2), "look": Vector3(-44.83, 3.0, 12.94)})
 	shots.append({"name": "20_hanami_post", "pos": L.rail_to_world(-22.2, 6.0, 1.7), "look": L.rail_to_world(-19.4, 8.4, 2.5)})
+	shots.append({"name": "21_rooftops", "pos": Vector3(0.5, 11.5, 44.0), "look": Vector3(-9.0, 7.5, 50.0)})
 	shots.append({"name": "16_window_close", "pos": L.rail_to_world(-21.0, -11.2, 2.6), "look": L.rail_to_world(-23.0, -13.4, 3.9)})
 	return shots
 
