@@ -55,9 +55,11 @@ uniform float closeup = 0.3;        // extra fine grain within ~8 m of the camer
 uniform float charred = 0.0;        // yakisugi: charred cedar with alligator cracking
 // enterable interior (izakaya "Sakuraya"): its node's world origin and the
 // object-space room rectangle (x0, z0, x1, z1) kept free of street snow/salt
-uniform vec3 indoor_node = vec3(12.0649, 0.0, -10.6399);
-uniform vec4 indoor_rect = vec4(-4.95, -8.15, 4.95, -0.05);
-uniform float indoor_ceiling = 2.95;
+// Indoor exclusion, set per mesh instance by builders with an interior (the
+// izakaya): object-space xz rect (x0, z0, x1, z1) and ceiling height. A zero
+// rect (the default) disables it.
+instance uniform vec4 indoor_rect = vec4(0.0);
+instance uniform float indoor_ceiling = 0.0;
 
 varying vec3 v_wpos;
 varying vec3 v_wnrm;
@@ -526,7 +528,7 @@ void fragment() {
 	// the enterable izakaya interior shares exterior materials: no snow, salt
 	// or street dirt inside its room box (only matches that building's node)
 	float indoor = 0.0;
-	if (distance(MODEL_MATRIX[3].xyz, indoor_node) < 0.05) {
+	if (indoor_rect.z > indoor_rect.x) {
 		vec2 iq = v_opos.xz;
 		indoor = step(indoor_rect.x, iq.x) * step(iq.x, indoor_rect.z) * step(indoor_rect.y, iq.y) * step(iq.y, indoor_rect.w)
 			* step(v_opos.y, indoor_ceiling);

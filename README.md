@@ -276,6 +276,28 @@ Interiors use hinoki panelling and *juraku* clay plaster.
 * **Trunk and roots are one surface.** Below knee height the trunk continues as a lofted root flare. It starts from the trunk's exact first ring (same centre, frame, radius, 24 segments and normals) and swells into 4–6 buttress lobes. The lobes narrow into root ridges that run along the ground and sink under a low snow mound. Bark UVs continue across the joint, so there is no seam.
 * Steam over the ramen bowls rises as thin wisps rather than round puffs.
 
+### Roofs
+* **Eaves:** every machiya and izakaya eave, and every ground-floor pent roof, carries a row of real kawara eave units: a concave pan with a decorated front lip, a cover roll over the joint, and a round *tomoe* end disc. They are drawn as one MultiMesh per building with no shadows and a 75 m fade.
+* **Gable edges:** both are finished with verge rolls.
+* **Ridge:** three stacked *noshi* courses under a round *kanmuri* cap, with arched *onigawara* end tiles carrying a crest disc.
+* **Snow:** roof snow is a wind-rippled height field. It is thickest mid-slope, thins to a film at its edges and stops short of the tiled eave, so there are no box edges.
+* **Rooftops:** Yagi TV aerials on guyed masts sit on about a third of the houses and many stores, and store roofs carry condenser units on plinths. All of these are chosen by a deterministic hash, so the town's random layout is unchanged.
+* **Walls and doorways:** downpipes have wall clamps and hopper heads, and machiya doorways have a granite threshold stone and a sill rail.
+
+### Wall bases
+Every vertical outdoor surface meets the ground the way a winter wall does (all in `surface.gdshader`, world-space so nothing stretches):
+* **Snow drift:** a drift with a soft, wind-varied crest about 3–43 cm high, lit like a heap of snow, with a cool blue crease where it meets the wall.
+* **Damp band and salt line:** a damp band, and a faint broken salt tide line on porous materials.
+* **Ground contact:** occlusion and a warm grime tint near the ground.
+* **Drip streaks:** individual streaks under ledges, each with its own start height, length and wobble.
+
+Interiors are excluded through per-instance shader parameters (`indoor_rect`, `indoor_ceiling`), which the izakaya sets on its own meshes.
+
+### Steam and smoke
+`shaders/plume.gdshader` draws each plume as one camera-facing strip that the shader bends into a rising, wind-bent, slowly wandering curve. Scrolling noise inside a soft core fades in at the source and dissolves with height. The plumes are depth-faded against roofs and walls, so no quad edges or "puff balls" ever show.
+* **Izakaya:** a galvanised exhaust stack with rain cap, storm collar and stays rises through the rear roof, with a warm-based plume. There is also an extractor hood on the gable wall and cooking steam over the stock pot and noodle boiler.
+* **Town:** ten roof flues on nearby houses and stores, plus low vapour from two manholes and a kerb drain.
+
 ### Storefronts
 Every concrete store's ground floor reads as a shop. Lit stores show their interior-mapped display; stores closed for the night keep a dimly lit display with the shutter rolled up into its box. The old full-height shutters and black-glass fronts looked like dead buildings and are gone.
 

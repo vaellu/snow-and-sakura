@@ -541,6 +541,17 @@ static func build(root: Node3D) -> Dictionary:
 	Terrain.add_box_collider(ccb, Transform3D(Basis(), Vector3(WIN_X1 + 0.58, 0.45, 0.53)), Vector3(0.95, 0.9, 0.75))
 	var plume_sources := _exhaust(m, wall_h, kz)
 	t.call("_end", W, D, wall_h, false)
+	# the interior shares exterior materials: mark the room volume as indoors
+	# so the surface shader skips snow drifts, salt lines and damp bands there
+	for c in b.get_children():
+		var mi := c as MeshInstance3D
+		if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+			continue
+		var sm := mi.mesh.surface_get_material(0) as ShaderMaterial
+		if sm == null or sm.shader == null or not sm.shader.resource_path.ends_with("surface.gdshader"):
+			continue
+		mi.set_instance_shader_parameter("indoor_rect", Vector4(-W * 0.5 + 0.05, -D + 0.05, W * 0.5 - 0.05, -0.05))
+		mi.set_instance_shader_parameter("indoor_ceiling", CEIL_Y + 0.1)
 
 	# ---------------- light spill + probes ----------------
 	var spill := SpotLight3D.new()
