@@ -1,6 +1,6 @@
 ## Somei Yoshino cherry trees: recursive branching trunks (tapered tubes with
 ## organic bends, bark + world-space snow on top), umbrella-shaped crowns of
-## instanced blossom-cluster cards, and fallen petals scattered underneath.
+## instanced blossom-cluster cards, and fallen petals drifted by the wind.
 ## Trees line the railway and arch over it; branches are pruned out of the
 ## train/catenary clearance envelope like real line-side trees.
 extends RefCounted
@@ -11,6 +11,7 @@ const L := preload("res://scripts/proc/layout.gd")
 const Occ := preload("res://scripts/proc/occupancy.gd")
 const BLOSSOM := preload("res://shaders/blossom.gdshader")
 const PETAL := preload("res://shaders/petal.gdshader")
+const PetalDrifts := preload("res://scripts/builders/petal_drifts.gd")
 
 const MAX_DEPTH := 7
 
@@ -22,6 +23,9 @@ var crown_center := Vector3.ZERO
 var tree_count := 0
 var canopy_points: Array[Vector3] = []   # world positions (petal emitters)
 var tree_bases: Array[Vector3] = []      # world trunk bases (QC cameras)
+# world XZ outline where each root flare meets the snow (petals pile against it)
+var root_footprints: Array[PackedVector2Array] = []
+var _flare_outline := PackedVector2Array()
 var ground_petals: Array[Transform3D] = []
 var card_instances: Array[MultiMeshInstance3D] = []
 
@@ -110,6 +114,11 @@ func _tree(parent: Node3D, frame: Transform3D, base: Vector3, lean_dir: Vector3,
 	# flare is welded onto its first ring so trunk and roots are one surface
 	_grow(frame, base + dir * 0.72 * scale, dir, 2.35 * scale, 0.3 * scale, 0)
 	_root_flare(base, scale)
+	var outline := PackedVector2Array()
+	for q in _flare_outline:
+		var wq := frame * Vector3(q.x, 0.0, q.y)
+		outline.append(Vector2(wq.x, wq.z))
+	root_footprints.append(outline)
 	# a soft snow mound around the foot; the buttresses rise out of it
 	var mound := MB.new()
 	var mp := PackedVector2Array()
@@ -209,6 +218,21 @@ func _root_flare(base: Vector3, scale: float) -> void:
 			ring.append(p)
 		grid.append(ring)
 		centres.append(c)
+	# outline where the flare emerges from the snow (ground or mound), per
+	# segment the outermost point still above it
+	_flare_outline = PackedVector2Array()
+	for sI in segs:
+		var best := Vector2.ZERO
+		var best_r := 0.0
+		for k in K + 1:
+			var p: Vector3 = grid[k][sI]
+			var hr := Vector2(p.x - base.x, p.z - base.z).length()
+			var snow := maxf(-0.02, base.y + 0.09 * scale * pow(maxf(0.0, 1.0 - pow(hr / (1.1 * scale), 2.0)), 1.2) - 0.03)
+			if p.y > snow and hr > best_r:
+				best_r = hr
+				best = Vector2(p.x, p.z)
+		if best_r > 0.0:
+			_flare_outline.append(best)
 	# smooth normals from the grid; the top ring keeps the tube's radial ones
 	var normals: Array = []
 	for k in K + 1:
@@ -371,22 +395,6 @@ func _cluster(center: Vector3, radius: float, count: int) -> void:
 		cards.append(Transform3D(Basis(x * s, y * s, out * s), p))
 		card_var.append(rng.randf())
 
-func _ground_petal_multimesh(parent: Node3D) -> void:
-	var q := QuadMesh.new()
-	q.size = Vector2(1, 1)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = q
-	mm.instance_count = ground_petals.size()
-	for i in ground_petals.size():
-		mm.set_instance_transform(i, ground_petals[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "FallenPetalsMM"
-	mmi.multimesh = mm
-	mmi.material_override = Mats.shader_mat("__petal_ground", PETAL, {"flutter": 0.0, "wet": 0.6})
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mmi)
-
 ## Fine twig sprays at the branch tips so the crown silhouette reads as
 ## branches + blossom rather than floating clusters.
 func _twigs(tip: Vector3, d: Vector3) -> void:
@@ -399,43 +407,12 @@ func _twigs(tip: Vector3, d: Vector3) -> void:
 		_cluster(end, 0.08, 2)
 		_cluster(mid, 0.06, 1)
 
-## Drop fallen petals with physics raycasts so they rest exactly on whatever
-## is underneath: snow banks, wet asphalt and puddles, kerbs, pavers, ballast.
+## Settle the fallen petals once physics is up: wind-sheltered drifts along
+## kerbs, fronts, fences, posts and trunks, rafts on the puddles, and a thin
+## clumpy layer under the crowns (see petal_drifts.gd).
 func place_fallen_petals(space: PhysicsDirectSpaceState3D, parent: Node3D) -> int:
-	var xfs: Array[Transform3D] = []
-	var q := PhysicsRayQueryParameters3D.new()
-	q.collision_mask = 1 | 2
-	q.collide_with_areas = false
-	var samples: Array[Vector3] = []
-	for cw in canopy_points:
-		for i in 260:
-			var r := sqrt(rng.randf()) * 7.5
-			var a := rng.randf() * TAU
-			samples.append(cw + Vector3(cos(a) * r, 0, sin(a) * r))
-	# wind-blown drift across the crossing, gathering along kerbs and banks
-	for i in 900:
-		var x := rng.randf_range(-L.STREET_EDGE + 0.1, L.STREET_EDGE - 0.1)
-		if rng.randf() < 0.6:
-			x = signf(rng.randf() - 0.5) * rng.randf_range(2.6, 4.4)
-		samples.append(Vector3(x, 0, rng.randf_range(-22.0, 22.0)))
-	samples = samples.filter(func(v: Vector3) -> bool: return maxf(absf(v.x), absf(v.z)) < L.MAP_INNER)
-	for sp in samples:
-		q.from = Vector3(sp.x, 14.0, sp.z)
-		q.to = Vector3(sp.x, -1.0, sp.z)
-		var hit := space.intersect_ray(q)
-		if hit.is_empty():
-			continue
-		var nrm: Vector3 = hit["normal"]
-		if nrm.y < 0.45:
-			continue
-		var pos: Vector3 = hit["position"]
-		if pos.y > 4.0:
-			continue
-		var zx := nrm.cross(Vector3.FORWARD if absf(nrm.z) < 0.9 else Vector3.RIGHT).normalized()
-		zx = zx.rotated(nrm, rng.randf() * TAU)
-		var yy := nrm.cross(zx).normalized()
-		var sc := rng.randf_range(0.022, 0.032)
-		xfs.append(Transform3D(Basis(zx * sc, yy * sc, nrm * sc), pos + nrm * 0.008))
-	ground_petals = xfs
-	_ground_petal_multimesh(parent)
-	return xfs.size()
+	var drifts: RefCounted = PetalDrifts.new()
+	drifts.set("root_footprints", root_footprints)
+	var n: int = drifts.call("build", space, parent, tree_bases, canopy_points)
+	ground_petals = drifts.get("xfs")
+	return n

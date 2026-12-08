@@ -873,7 +873,18 @@ func _concrete(xf: Transform3D, w: float, d: float, floors: int, detailed: bool)
 				# outdoor unit on a bracket below the sill, centred under the window
 				Props.ac_unit(_m("@vertex_paint|0.6"), Transform3D(Basis(), Vector3(cxw, fy + 0.08, 0.34)))
 				_m("metal_dark").box(Transform3D(Basis(), Vector3(cxw, fy + 0.06, 0.17)), Vector3(0.7, 0.03, 0.34))
+		# a balcony projects 0.95 m: skip its geometry where a street pole (or
+		# anything else registered) stands in that space. The random draw is
+		# kept as it was so the rest of the town stays identical.
+		var balcony_clear := balcony
 		if balcony:
+			var bx := -w * 0.5 + 0.4
+			while bx <= w * 0.5 - 0.4:
+				if not Occ.is_free(_b.transform * Vector3(bx, 0, 0.45), 0.5, fy - 0.1, fy + 1.15, 0.02):
+					balcony_clear = false
+					break
+				bx += 0.4
+		if balcony_clear:
 			_m("concrete").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.2, fy, -0.1), Vector3(w * 0.5 - 0.2, fy + 0.15, 0.95), tint)
 			_m("snow").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.3, fy + 0.15, 0.6), Vector3(w * 0.5 - 0.3, fy + 0.2, 0.93), Color.WHITE, true)
 			_m("metal_galv").box_minmax(Transform3D.IDENTITY, Vector3(-w * 0.5 + 0.2, fy + 1.0, 0.9), Vector3(w * 0.5 - 0.2, fy + 1.05, 0.95))
