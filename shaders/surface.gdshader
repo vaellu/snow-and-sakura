@@ -53,6 +53,11 @@ uniform float moss = 0.0;           // moss / lichen in joints and troughs
 uniform float covers = 0.0;         // cast-iron utility lids in the sidewalk
 uniform float closeup = 0.3;        // extra fine grain within ~8 m of the camera
 uniform float charred = 0.0;        // yakisugi: charred cedar with alligator cracking
+// enterable interior (izakaya "Sakuraya"): its node's world origin and the
+// object-space room rectangle (x0, z0, x1, z1) kept free of street snow/salt
+uniform vec3 indoor_node = vec3(12.0649, 0.0, -10.6399);
+uniform vec4 indoor_rect = vec4(-4.95, -8.15, 4.95, -0.05);
+uniform float indoor_ceiling = 2.95;
 
 varying vec3 v_wpos;
 varying vec3 v_wnrm;
@@ -472,9 +477,37 @@ void fragment() {
 		}
 	}
 
-	// grime / water streaks
+	// grime / water streaks: soft broad wash + discrete rain / meltwater drip
+	// trails. Columns along the wall (world metres, never stretched) each get a
+	// random lateral offset, width and set of "ledges" (sill / floor lines every
+	// ~2.6-3.4 m); a trail starts just under a ledge, wobbles, tapers and fades
+	// out over a random length, so streak lengths vary instead of tiling.
 	float streak = texture(detail_tex, vec2(hcoord * 0.6, op.y * 0.04)).r;
-	base *= mix(1.0, 0.65 + 0.35 * streak, grime * float(vertical_face));
+	float drip = 0.0;
+	if (grime > 0.0 && vertical_face) {
+		float wy = v_wpos.y;
+		float dsx = hcoord * 3.2;
+		float dcol = floor(dsx);
+		float hA = hash11(dcol * 1.37 + 17.0);
+		float hB = hash11(dcol * 2.71 + 5.0);
+		float hC = hash11(dcol * 0.73 + 9.0);
+		float period = 2.6 + 0.8 * hC;
+		float ly = (wy - 0.9 - hA * 1.4) / period;
+		float seg = floor(ly);
+		float below = (1.0 - fract(ly)) * period;          // metres under the ledge
+		float hL = hash21(vec2(dcol, seg) + 0.37);
+		float dlen = (0.18 + 0.7 * hL * hL) * period;
+		float along = clamp(below / dlen, 0.0, 1.0);
+		float dwig = texture(detail_tex, vec2(hcoord * 0.22 + 0.21, wy * 0.07)).r;
+		float dwidth = (0.05 + 0.16 * hB) * mix(1.0, 0.45, along);
+		float dx = abs(fract(dsx) - 0.5 - (hA - 0.5) * 0.45 + (dwig - 0.5) * 0.3);
+		float dprof = 1.0 - smoothstep(dwidth * 0.25, dwidth, dx);
+		float live = smoothstep(0.3, 0.55, hash21(vec2(dcol, seg) + 4.1));
+		drip = dprof * live * smoothstep(0.0, 0.06, below) * (1.0 - smoothstep(0.0, 1.0, along))
+			* (0.55 + 0.45 * dwig);
+	}
+	base *= mix(1.0, 0.78 + 0.22 * streak, grime * float(vertical_face));
+	base *= 1.0 - clamp(grime * 1.4, 0.0, 0.6) * drip * 0.6;
 	vec3 vcol = mix(vec3(1.0), COLOR.rgb, vertex_color_amount);
 	base *= vcol;
 
@@ -490,7 +523,15 @@ void fragment() {
 	float fbm = f1 * 0.52 + f2 * 0.3 + f3 * 0.18;
 	float sn_hi = texture(detail_tex, sp * 0.9 + v_wpos.y * 0.3).r;
 	float upness = gn.y + (sn_hi - 0.5) * 0.3 + snow_bias;
-	float up_mask = smoothstep(snow_threshold - 0.07, snow_threshold + 0.07, upness) * snow_amount;
+	// the enterable izakaya interior shares exterior materials: no snow, salt
+	// or street dirt inside its room box (only matches that building's node)
+	float indoor = 0.0;
+	if (distance(MODEL_MATRIX[3].xyz, indoor_node) < 0.05) {
+		vec2 iq = v_opos.xz;
+		indoor = step(indoor_rect.x, iq.x) * step(iq.x, indoor_rect.z) * step(indoor_rect.y, iq.y) * step(iq.y, indoor_rect.w)
+			* step(v_opos.y, indoor_ceiling);
+	}
+	float up_mask = smoothstep(snow_threshold - 0.1, snow_threshold + 0.09, upness) * snow_amount * (1.0 - indoor);
 	float acc = 0.0;
 	if (snow_edge_mode > 0) {
 		float coord = snow_edge_mode == 1 ? abs(v_wpos.x) : abs(dot(v_wpos.xz, track_n2));
@@ -502,18 +543,68 @@ void fragment() {
 	float rim = smoothstep(-0.2, -0.04, cover_v) * (1.0 - smoothstep(-0.05, 0.03, cover_v)) * up_mask;
 	float edge_slush = clamp(up_mask * (1.0 - up_mask) * 4.0, 0.0, 1.0);
 
-	// ---------- Wetness ----------
+	// ---------- Ground contact (world space, every wall / post / kerb) ----------
+	// Ground sits at y ~ 0..0.2 (road .. raised sidewalk). wall_f is a smooth
+	// verticality weight (no hard cut on sloped faces); `outdoor` keeps the
+	// snow / salt / dirt off interior-only materials (snow_amount = 0).
 	float base_y = v_wpos.y;
-	float damp_edge = 0.32 + 0.28 * f2 + 0.1 * f3;
-	float splash = (1.0 - smoothstep(damp_edge - 0.08, damp_edge, base_y)) * float(vertical_face);
+	float wall_f = 1.0 - smoothstep(0.35, 0.6, abs(gn.y));
+	float outdoor = clamp(snow_amount * 4.0, 0.0, 1.0) * (1.0 - indoor);
+	// noise in the wall's own plane (world metres along the wall x height)
+	float hw = abs(gn.x) > abs(gn.z) ? v_wpos.z : v_wpos.x;
+	// (detail_tex has ~12 noise cycles per UV unit, micro_tex ~90)
+	float g_fine = texture(micro_tex, vec2(hw, base_y) * 0.16 + 0.29).r;      // ~7 cm grains
+	// 1-D along the wall (~6 m swells): the crest undulates but never forms islands
+	float g_mid = texture(detail_tex, vec2(hw * 0.014 + 0.63, 0.41)).r;
+	// snow drifted against the wall base: wind-varied height (long g_mid
+	// swells, ~2 m f1 drifts, small f2 ripples, a cm or two of granular crest)
+	float drift_top = 0.06 + 0.2 * smoothstep(0.3, 0.7, g_mid) + 0.14 * smoothstep(0.32, 0.68, f1)
+		+ 0.04 * (f2 - 0.5) + 0.025 * (g_fine - 0.5);
+	// (not on bark: the trees have their own sculpted snow mounds at the root flare)
+	float drift = (1.0 - smoothstep(drift_top - 0.075, drift_top + 0.012, base_y)) * wall_f * snow_amount * (1.0 - indoor)
+		* (pattern == 14 ? 0.0 : 1.0);
+	float drift_rel = clamp(base_y / max(drift_top, 0.05), 0.0, 1.0);   // 0 ground .. 1 crest
+	float crease = smoothstep(0.5, 1.0, drift_rel) * drift;             // shaded wall/snow junction
+	// meltwater wicking up a few cm above the crest
+	float drift_melt = (1.0 - smoothstep(drift_top, drift_top + 0.05, base_y)) * wall_f * snow_amount * (1.0 - indoor) * (1.0 - drift);
+	s_full = max(s_full, drift);
+
+	// ---------- Wetness ----------
+	// rising-damp front: long f1 waves + f2 ripples, f3 grain for a ragged edge
+	float damp_edge = 0.3 + 0.3 * f1 + 0.14 * f2 + 0.1 * (f3 - 0.5);
+	float splash = (1.0 - smoothstep(damp_edge - 0.08, damp_edge, base_y)) * wall_f
+		* max(outdoor, clamp(wetness * 2.0, 0.0, 1.0) * (1.0 - indoor));
 	float under = smoothstep(-0.1, -0.6, gn.y);
 	float wet = clamp(wetness * porosity * (0.6 + 0.6 * f1) + splash * 0.75 + under * 0.5, 0.0, 1.0);
 	wet = max(wet * (1.0 - s_thin), rim * 0.95);
+	wet = max(wet, drift_melt * 0.5);
+	// winter salt / efflorescence tide line: a chalky crust at the drying front
+	// just above the damp splash band of porous materials, hazing out upward
+	float dz = base_y - (damp_edge - 0.1 * (f3 - 0.5));   // smoothed drying front
+	float salt_gate = smoothstep(0.45, 0.9, porosity) * (1.0 - smoothstep(0.05, 0.3, metal_v)) * smoothstep(0.0, 0.2, grime) * outdoor * clamp(wetness * 2.5, 0.0, 1.0)
+		* ((pattern == 1 || pattern == 2) ? 0.35 : 1.0) * wall_f;
+	float salt_line = exp(-abs(dz - 0.015) / 0.022);
+	float salt_haze = smoothstep(-0.015, 0.015, dz) * exp(-max(dz, 0.0) / (0.08 + 0.08 * f1));
+	float salt_brk = smoothstep(0.32, 0.68, f2 * 0.55 + g_fine * 0.3 + sn_hi * 0.15);
+	float salt = clamp((salt_line * 0.6 + salt_haze * 0.3) * salt_brk, 0.0, 1.0) * salt_gate;
+	wet *= 1.0 - salt * 0.7;
 	base *= mix(1.0, 0.45, wet);
 	base *= mix(1.0, 0.7, under);
 	rough = mix(rough, vertical_face ? 0.32 : 0.2, wet * 0.85);
+	vec3 salt_col = vec3(0.74, 0.74, 0.72) * (0.9 + 0.2 * g_fine);
+	// lighten toward the crust, scaled so dark woods get a faint bloom, not a chalk line
+	base = mix(base, max(base, salt_col), salt * mix(0.18, 0.5, smoothstep(0.08, 0.4, dot(base, vec3(0.333)))));
+	rough = mix(rough, 0.97, salt * 0.6);
+	// contact occlusion over the lowest ~0.4 m and kicked-up road dirt
+	// (warm grey-brown) in the bottom band
+	float contact = (1.0 - smoothstep(0.0, 0.4 + 0.1 * f2, base_y)) * wall_f;
+	ao *= 1.0 - 0.42 * contact;
+	float dirt = (1.0 - smoothstep(0.1, 0.32 + 0.06 * sn_hi, base_y)) * wall_f * outdoor * (0.5 + 0.5 * f3);
+	base = mix(base, base * vec3(0.74, 0.65, 0.55) + vec3(0.022, 0.017, 0.012), dirt * 0.75);
 
 	vec3 snow_col = vec3(0.88, 0.91, 0.97) * (0.9 + 0.1 * sn_hi);
+	// drift snow: cool shadowed tone where it tucks against the wall
+	snow_col *= mix(vec3(1.0), vec3(0.74, 0.81, 0.97), crease * 0.8);
 	vec3 slush_col = mix(base, vec3(0.6, 0.64, 0.7), 0.55);
 	vec3 col = mix(base, slush_col, s_thin);
 	col = mix(col, snow_col, s_full);
@@ -523,6 +614,9 @@ void fragment() {
 	r -= edge_slush * 0.3;
 	// granular snow normal + view-dependent sparkle
 	vec3 sn_n = normalize(gn + (vec3(f4, 0.0, f3) - 0.5) * 0.2 + (vec3(sn_hi, 0.0, f1) - 0.5) * 0.1);
+	// drift surface faces up-and-out: shallow at the foot, steep at the crest
+	sn_n = normalize(sn_n + vec3(0.0, drift * mix(1.5, 0.3, drift_rel), 0.0)
+		+ vec3(g_fine - 0.5, 0.0, sn_hi - 0.5) * 0.25 * drift);
 	vec3 final_n = normalize(mix(wn, sn_n, s_full));
 	// tiny round ice-crystal glints that twinkle as the view direction changes
 	vec3 gp = v_wpos * 220.0;
@@ -532,9 +626,9 @@ void fragment() {
 
 	ALBEDO = col;
 	ROUGHNESS = clamp(r, 0.02, 1.0);
-	METALLIC = metal_v * (1.0 - s_thin);
+	METALLIC = metal_v * (1.0 - max(s_thin, s_full));
 	SPECULAR = 0.5;
-	AO = mix(ao, 1.0, s_full * 0.7);
+	AO = mix(ao, 1.0, s_full * 0.7) * (1.0 - crease * 0.3);
 	AO_LIGHT_AFFECT = 0.35;
 	SSS_STRENGTH = s_full * 0.25;
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);
