@@ -22,6 +22,16 @@ static func is_free(p: Vector3, r: float, y0 := -1.0, y1 := 3.0, margin := 0.04)
 			return false
 	return true
 
+## True if no registered item with one of `tags` overlaps the cylinder.
+static func is_free_of(p: Vector3, r: float, y0: float, y1: float, tags: Array) -> bool:
+	var q := Vector2(p.x, p.z)
+	for it in items:
+		if not tags.has(it["tag"]) or y1 < it["y0"] or y0 > it["y1"]:
+			continue
+		if q.distance_to(it["p"]) < r + float(it["r"]):
+			return false
+	return true
+
 ## Pairwise overlap report for the clip audit.
 static func overlaps(tolerance := 0.01) -> Array:
 	var out: Array = []

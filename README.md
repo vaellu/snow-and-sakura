@@ -298,6 +298,22 @@ Interiors are excluded through per-instance shader parameters (`indoor_rect`, `i
 * **Izakaya:** a galvanised exhaust stack with rain cap, storm collar and stays rises through the rear roof, with a warm-based plume. There is also an extractor hood on the gable wall and cooking steam over the stock pot and noodle boiler.
 * **Town:** ten roof flues on nearby houses and stores, plus low vapour from two manholes and a kerb drain.
 
+### Railway and level crossing
+* **Rails:** a crowned head with a polished running band and a polished gauge face, oxidised head sides, and a rust-brown web and foot with drip streaks. Bolted joints every 25.2 m.
+* **Fastenings:** baseplates, pads, Pandrol-style e-clips and coach screws on every rail seat, as chunked MultiMeshes with a far LOD.
+* **Sleepers and ballast:** creosoted sleepers with cracks, end grain and oily patches; crushed-stone ballast in which snow settles between the stones first.
+* **Crossing deck:** concrete and rubber panels flush with the rail heads, with flange grooves.
+* **Warning posts:** lamp hoods, an arrow box, a bell, a junction box and a name plate.
+* **Gate machines:** an access door, a hub, counterweights and a tapered striped boom with lamps.
+* **Utility poles:** steel crossarms reaching over the street, two-shed porcelain insulators that the catenary wires really sit in, and finned transformers placed only where they clear every building.
+* **Clearances:** a store balcony is skipped where a street pole stands. Ground-floor roofs are notched around any pole inside their projection (none exist in the current layout).
+
+### Fallen petals
+`petal_drifts.gd` settles about 245,000 petals in 23,000 clustered patches.
+* **Where they collect:** where the wind stalls. That means along kerb faces, building fronts, fences and walls, in rings around posts and trunks, in alley edges, and as floating rafts on the puddles the asphalt shader draws near the gutters.
+* **Placement:** drifts are found with horizontal physics "feelers", and every petal is dropped onto the real visual surface.
+* **Rendering:** colour runs from fresh pink to browned. A far-distance LOD thins the petals and enlarges the survivors, so drifts don't turn to sparkle at range.
+
 ### Storefronts
 Every concrete store's ground floor reads as a shop. Lit stores show their interior-mapped display; stores closed for the night keep a dimly lit display with the shutter rolled up into its box. The old full-height shutters and black-glass fronts looked like dead buildings and are gone.
 
@@ -394,20 +410,20 @@ The sources themselves were rebuilt:
 
 `--verify` runs the build with full rendering and does the following:
 1. waits for SDFGI and the probes to converge;
-2. places a camera at **20 fixed shots**:
+2. places a camera at **21 fixed shots**:
    * the main crossing, a sidewalk snow-transition close-up, the parallel side road and a building-to-building junction;
    * the izakaya interior and the train passing with the gates down;
    * the road and rail tunnel portals in the boundary wall;
    * the shop front, both of its sides, an aerial view and the view from its door;
    * a sakura trunk, its roots and its crown;
    * a snowy window close-up;
-   * the alley/sidewalk junction, a back-row store and a hanami lantern post;
+   * the alley/sidewalk junction, a back-row store, a hanami lantern post and the store rooftops;
 3. saves PNGs plus draw-call, primitive and VRAM statistics to `./verify/` (next to the `.exe` when exported);
 4. runs the **navigation QC** (PASS/FAIL):
    * **Traversal.** The real player controller walks 3 routes, about 225 m in total. The routes go road → kerb → sidewalk, over the crossing deck and rails, along a zebra crossing into the alley, along both alleys, and over the izakaya threshold to the counter. A stall is any run of 10+ frames with under 35 % of the expected progress. Any stall or timed-out leg fails the test.
    * **Facade gaps.** About 1,600 rays are cast from the walkable street into every building row. Any ray that passes the facade line unobstructed is reported as an open gap.
    * **Clip audit.** Every registered footprint is checked against every other (214 footprints, 0 overlapping pairs). Every free-standing prop is also physics-queried against buildings, fences, poles, machines and walls (142 props, 0 intersecting).
-   * **Z-fight audit.** 43,278 box and quad faces are checked for coplanar overlaps: 0 pairs.
+   * **Z-fight audit.** 44,538 box and quad faces are checked for coplanar overlaps: 0 pairs.
 5. exits cleanly.
 
 Extra QC flags:

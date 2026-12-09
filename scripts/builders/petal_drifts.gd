@@ -79,22 +79,6 @@ func build(p_space: PhysicsDirectSpaceState3D, host: Node3D, tree_bases: Array[V
 	_puddle_rafts()
 	_scatter()
 	_flush()
-	for tb in range(-40, 4, 4):
-		var cnt := 0
-		var cntf := 0
-		for x in xfs:
-			var t := L.rail_t(x.origin)
-			var s := L.rail_s(x.origin)
-			if t >= tb and t < tb + 4:
-				if s > 12.4 and s < 13.5:
-					cnt += 1
-					if tb == -16 and cnt % 6 == 0:
-						print("DBG   ", x.origin, " s=%.3f t=%.2f sc=%.3f" % [s, t, x.basis.get_scale().x])
-				if s > 6.0 and s < 7.2:
-					cntf += 1
-		var pm := L.rail_to_world(tb + 2.0, 13.3)
-		var pf := L.rail_to_world(tb + 2.0, 6.6)
-		print("DBG t=%d front %d (sup %.2f cl %.2f) fence %d (sup %.2f cl %.2f)" % [tb, cnt, _supply(pm), _cluster(pm), cntf, _supply(pf), _cluster(pf)])
 	_trim()
 	_emit(host)
 	var parts := PackedStringArray()
@@ -202,13 +186,18 @@ func _surface(x: float, z: float) -> bool:
 func _floor_y(x: float, z: float) -> float:
 	return _sy if _surface(x, z) else _visual_y(x, z)
 
-## Horizontal feeler: distance to the first obstacle, or -1.
+## Horizontal feeler: distance to the first obstacle, or -1 (_probe_name is
+## the collider that was hit).
+var _probe_name := ""
 func _probe(o: Vector3, d: Vector3, length: float) -> float:
 	_feel.from = o
 	_feel.to = o + d * length
 	var hit := space.intersect_ray(_feel)
+	_probe_name = ""
 	if hit.is_empty():
 		return -1.0
+	var col := hit["collider"] as Node
+	_probe_name = String(col.name) if col else ""
 	return o.distance_to(hit["position"])
 
 # ---------------------------------------------------------------------------
@@ -233,8 +222,10 @@ func _cluster(p: Vector3) -> float:
 	return c * c * (0.3 + 0.7 * smoothstep(-0.3, 0.5, b))
 
 # ---------------------------------------------------------------------------
-# seeds: every drift spot is collected first with a relative weight, then each
-# category is scaled to its share of the instance budget
+# seeds: every drift spot is collected first with a relative weight. Each
+# category then gets its share of the instance budget: a seed's petal count
+# sets its patch size (lone petals where the drift is thin, overlapping
+# patches of up to 16 in its heart), so dense drifts cost few instances.
 
 const SHARE := {"kerb": 5400, "frontage": 2600, "fence": 2700, "alley": 3200, "ring": 2300,
 	"trunk": 4300, "puddle": 2000, "crowns": 1400, "street": 600}
@@ -245,32 +236,58 @@ func _seed(tag: String, sd: Dictionary) -> void:
 		_seeds[tag] = []
 	(_seeds[tag] as Array).append(sd)
 
+## Mean petals per instance for a seed that wants `p` petals.
+static func _patch_mean(mode: String, p: float) -> float:
+	if mode == "open":
+		return clampf(p * 0.35, 1.0, 3.0)
+	if mode == "float":
+		return clampf(p * 0.6, 1.0, 10.0)
+	return clampf(p * 0.7, 1.0, 16.0)
+
+func _instances_for(list: Array, f: float) -> float:
+	var total := 0.0
+	for sd: Dictionary in list:
+		var p := float(sd["lam"]) * f
+		total += p / _patch_mean(sd["mode"], p)
+	return total
+
 func _flush() -> void:
 	for tag: String in _seeds:
 		var list: Array = _seeds[tag]
-		var total := 0.0
+		var budget := float(SHARE.get(tag, 1000))
+		# petals-per-weight factor that spends exactly the instance budget
+		var lo := 0.0
+		var hi := 1.0
+		while _instances_for(list, hi) < budget and hi < 1e9:
+			hi *= 4.0
+		for it in 24:
+			var mid := (lo + hi) * 0.5
+			if _instances_for(list, mid) < budget:
+				lo = mid
+			else:
+				hi = mid
 		for sd: Dictionary in list:
-			total += float(sd["lam"])
-		var f := float(SHARE.get(tag, 1000)) / maxf(total, 0.001)
-		for sd: Dictionary in list:
-			var n := int(float(sd["lam"]) * f + rng.randf())
+			var p := float(sd["lam"]) * lo
+			var m := _patch_mean(sd["mode"], p)
+			var n := int(p / m + rng.randf())
 			if n > 0:
-				_emit_seed(tag, sd, n)
+				_emit_seed(tag, sd, n, m, p)
 
-func _emit_seed(tag: String, sd: Dictionary, n: int) -> void:
+func _emit_seed(tag: String, sd: Dictionary, n: int, m: float, petals: float) -> void:
 	var mode: String = sd["mode"]
 	var w: Vector3 = sd["w"]
-	var dens := clampf(float(n) / 2.5, 0.0, 1.0)
+	# how heavy the drift is here: wider, higher piles, older petals at depth
+	var dens := clampf(petals / 24.0, 0.0, 1.0)
 	var wet: float = sd.get("wet", 0.4)
 	if mode == "wall":
 		# a drift against a wall at w (towards-wall direction d, tangent t):
 		# thickest and highest against the face, thinning out away from it
 		var d: Vector3 = sd["d"]
 		var t: Vector3 = sd["t"]
-		var width: float = float(sd["width"]) * (0.7 + 0.9 * dens)
+		var width: float = float(sd["width"]) * (0.6 + 1.0 * dens)
 		var span: float = sd["span"]
 		for i in n:
-			var clump := _clump_n(dens)
+			var clump := _clump_n(m)
 			var off := 0.008 + 0.0092 * _quad_factor(clump) + width * -log(maxf(rng.randf(), 0.002))
 			var p := w - d * off + t * (rng.randf() - 0.5) * span
 			var pile := 0.012 * dens * exp(-off / maxf(width, 0.01)) * rng.randf()
@@ -280,9 +297,9 @@ func _emit_seed(tag: String, sd: Dictionary, n: int) -> void:
 		var nrm: Vector3 = sd["d"]
 		var t: Vector3 = sd["t"]
 		for i in n:
-			var clump := _clump_n(dens)
+			var clump := _clump_n(m)
 			var side := 1.0 if rng.randf() < 0.5 + 0.25 * signf(nrm.dot(_wind_n)) else -1.0
-			var off := 0.06 + 0.06 * (0.5 + dens) * -log(maxf(rng.randf(), 0.002))
+			var off := 0.05 + 0.05 * (0.5 + dens) * -log(maxf(rng.randf(), 0.002))
 			var p := w + nrm * side * off + t * (rng.randf() - 0.5) * float(sd["span"])
 			_put(p.x, p.z, 0.009 * dens * rng.randf() * exp(-off / 0.12), 0.1 + 0.3 * dens, 0.35 + 0.4 * dens, wet, tag, clump)
 	elif mode == "float":
@@ -295,7 +312,7 @@ func _emit_seed(tag: String, sd: Dictionary, n: int) -> void:
 			if not _surface(qx, qz) or not (_skind == "RoadBody" or _skind == "road"):
 				continue
 			# floating: flat on the water, 3 mm above the asphalt
-			var cl := _clump_n(dens * 0.8)
+			var cl := _clump_n(m)
 			_place(Vector3(qx, _sy + 0.003, qz), _sn, _sn, rng.randf_range(0.02, 0.027) * _quad_factor(cl), 0.55, 1.0, cl, 0.25, tag)
 	else:
 		# open ground: a loose clump of petals
@@ -303,12 +320,11 @@ func _emit_seed(tag: String, sd: Dictionary, n: int) -> void:
 		for i in n:
 			var a := rng.randf() * TAU
 			var r := span * sqrt(rng.randf())
-			_put(w.x + cos(a) * r, w.z + sin(a) * r, 0.0, 0.2, 0.25, wet, tag, _clump_n(dens * 0.5))
+			_put(w.x + cos(a) * r, w.z + sin(a) * r, 0.0, 0.2, 0.25, wet, tag, _clump_n(m))
 
-## Petals per instance: lone petals in sparse spots, overlapping patches of
-## up to 16 in the heart of a drift (the shader draws each petal separately).
-func _clump_n(dens: float) -> int:
-	return clampi(1 + int(pow(rng.randf(), 1.3) * (0.8 + 15.0 * dens * dens)), 1, 16)
+## Petals in one instance, scattered around the seed's mean patch size.
+func _clump_n(mean: float) -> int:
+	return clampi(int(round(mean * rng.randf_range(0.55, 1.45))), 1, 16)
 
 ## Quad size of an instance in petal lengths (must match the shader).
 static func _quad_factor(clump: int) -> float:
@@ -319,13 +335,13 @@ static func _quad_factor(clump: int) -> float:
 
 ## Petal look: fresh pink -> white, older ones browned; wet ones darker.
 func _petal_color(age_bias: float, wet: float) -> Color:
-	var fresh := Color(1.0, 0.86, 0.9)
-	var white := Color(1.0, 0.97, 0.96)
-	var deep := Color(0.98, 0.74, 0.83)
+	var fresh := Color(1.0, 0.8, 0.87)
+	var white := Color(1.0, 0.9, 0.93)
+	var deep := Color(0.97, 0.66, 0.79)
 	var old := Color(0.84, 0.69, 0.6)
 	var brown := Color(0.62, 0.47, 0.4)
 	var t := rng.randf()
-	var c := fresh.lerp(white, rng.randf() * 0.9) if t < 0.62 else fresh.lerp(deep, rng.randf())
+	var c := fresh.lerp(white, rng.randf()) if t < 0.45 else fresh.lerp(deep, rng.randf())
 	var age := pow(rng.randf(), 4.0 - 2.0 * age_bias) + wet * 0.06
 	if age > 0.65:
 		c = c.lerp(old, smoothstep(0.65, 0.9, age))
@@ -385,7 +401,7 @@ func _corner(w: Vector3, d: Vector3, t: Vector3, y: float) -> float:
 ## Generic sweep: walk origins along a line, feel towards the wall, seed a
 ## drift wherever the wind would stall against something.
 func _sweep(origins: Array[Vector3], d: Vector3, length: float, weight: float, step: float,
-		width: float, tag: String, wet: float, wall_fn := Callable()) -> void:
+		width: float, tag: String, wet: float, wall_fn := Callable(), plinth := 0.0) -> void:
 	var t := d.cross(Vector3.UP).normalized()
 	for o in origins:
 		var k := _probe(o, d, length)
@@ -393,6 +409,9 @@ func _sweep(origins: Array[Vector3], d: Vector3, length: float, weight: float, s
 			k = float(wall_fn.call(o, k))
 		if k < 0.0:
 			continue
+		# house colliders sit on the facade plane; the stone plinth stands proud
+		if _probe_name != "SnowBankDetail":
+			k -= plinth
 		var w := o + d * k
 		var lam := weight * step * _supply(w) * _cluster(w)
 		if lam < 0.0005:
@@ -431,7 +450,7 @@ func _frontage_drifts() -> void:
 			var x := sg * (L.ROAD_HALF + 0.8)
 			origins.append(Vector3(x, _walk_h(x, z) + 0.07, z))
 			z += 0.12
-		_sweep(origins, d, 2.0, 1.0, 0.12, 0.07, "frontage", 0.4)
+		_sweep(origins, d, 2.0, 1.0, 0.12, 0.07, "frontage", 0.4, Callable(), 0.07)
 
 ## Both sides of the trackside fences (the chain-link lets petals through
 ## underneath, so they pile in a band centred on the fence line).
@@ -466,7 +485,7 @@ func _alley_drifts() -> void:
 				continue
 			o.y = _floor_y(o.x, o.z) + 0.07
 			origins.append(o)
-		_sweep(origins, d, 2.8, 1.0, 0.12, 0.08, "alley", 0.45)
+		_sweep(origins, d, 2.8, 1.0, 0.12, 0.08, "alley", 0.45, Callable(), 0.07)
 
 ## Rings around posts, poles, trunks and street furniture: thickest in the
 ## lee eddy behind them, a smaller pile on the windward face.
@@ -706,7 +725,7 @@ const GROUND_PETAL_CODE := """
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-uniform float lod_near = 13.0;
+uniform float lod_near = 9.0;
 uniform float lod_far = 62.0;
 uniform float max_grow = 3.0;
 

@@ -593,23 +593,53 @@ func _gable_roof(w: float, d: float, wall_h: float, overhang: float, mat := "roo
 			Vector2(0, 0), Vector2(d, 0), Vector2(d * 0.5, rise), PLASTER_TINTS[building_count % PLASTER_TINTS.size()])
 	return ridge_y
 
-## Short pent roof (hisashi) over the ground floor front.
+## Short pent roof (hisashi) over the ground floor front. Where a street
+## pole (or anything registered in the occupancy map) stands inside its
+## projection, the roof is notched around it instead of being pierced.
 func _hisashi(w: float, y: float, depth := 0.95) -> void:
+	var lo := -w * 0.5 - 0.05
+	var hi := w * 0.5 + 0.05
+	var spans: Array[Vector2] = []
+	var start := lo
+	var x := lo
+	var step := 0.1
+	var in_free := true
+	while x <= hi + 0.001:
+		var wp := _b.transform * Vector3(x, 0, depth * 0.5)
+		var free := Occ.is_free_of(wp, depth * 0.5 + 0.06, y - 0.6, y + 0.3, ["pole", "mast"])
+		if in_free and not free:
+			if x - 0.12 - start > 0.4:
+				spans.append(Vector2(start, x - 0.12))
+			in_free = false
+		elif not in_free and free:
+			start = x + 0.12
+			in_free = true
+		x += step
+	if in_free and hi - start > 0.4:
+		spans.append(Vector2(start, hi))
+	for sp in spans:
+		_hisashi_span(sp.x, sp.y, y, depth, absf(sp.x - lo) < 0.01 and absf(sp.y - hi) < 0.01)
+
+func _hisashi_span(x0: float, x1: float, y: float, depth: float, whole: bool) -> void:
 	var pitch := 0.32
 	var sl := depth / cos(pitch)
 	var b := Basis(Vector3.RIGHT, pitch)
-	var c := Vector3(0, y - depth * tan(pitch) * 0.5 + 0.05, depth * 0.5)
-	_m("roof_kawara").box(Transform3D(b, c), Vector3(w + 0.1, 0.09, sl))
-	_roof_snow(Transform3D(b, c), 0.045, -w * 0.5 + 0.02, w * 0.5 - 0.02, -sl * 0.5, sl * 0.5 - 0.15, 0.1)
+	var cx := (x0 + x1) * 0.5
+	var sw := x1 - x0
+	var c := Vector3(cx, y - depth * tan(pitch) * 0.5 + 0.05, depth * 0.5)
+	_m("roof_kawara").box(Transform3D(b, c), Vector3(sw, 0.09, sl))
+	_roof_snow(Transform3D(b, c), 0.045, -sw * 0.5 + 0.07, sw * 0.5 - 0.07, -sl * 0.5, sl * 0.5 - 0.15, 0.1)
 	# tile ends along the front edge (kept inside this house's width, so the
 	# rows of neighbouring houses at the same height never overlap)
-	_eave_tiles(Transform3D(b, c), 0.045, sl * 0.5, -w * 0.5 + 0.03, w * 0.5 - 0.03)
-	_m("wood_dark").box(Transform3D(Basis(), Vector3(0, y - depth * tan(pitch) - 0.02, depth)), Vector3(w + 0.1, 0.12, 0.05))
+	var t0 := -sw * 0.5 + (0.08 if whole else 0.05)
+	var t1 := sw * 0.5 - (0.08 if whole else 0.05)
+	_eave_tiles(Transform3D(b, c), 0.045, sl * 0.5, t0, t1)
+	_m("wood_dark").box(Transform3D(Basis(), Vector3(cx, y - depth * tan(pitch) - 0.02, depth)), Vector3(sw, 0.12, 0.05))
 	# rafters/brackets
-	var x := -w * 0.5 + 0.2
-	while x < w * 0.5:
-		_m("wood_dark").box(Transform3D(b, c + Vector3(x, -0.07, 0)), Vector3(0.06, 0.06, sl))
-		x += 0.6
+	var rx := x0 + 0.15
+	while rx < x1 - 0.05:
+		_m("wood_dark").box(Transform3D(b, c + Vector3(rx - cx, -0.07, 0)), Vector3(0.06, 0.06, sl))
+		rx += 0.6
 
 # ==========================================================================
 # Machiya
